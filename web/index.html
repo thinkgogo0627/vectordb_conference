@@ -39,15 +39,38 @@ svg { display:block; width:100%; height:150px; touch-action:pan-y; }
 .chips a.off { color:var(--mut); border-style:dashed; }
 .seg { display:flex; gap:8px; margin:12px 0; } .seg button { flex:1; }
 summary { margin-top:24px; min-height:44px; cursor:pointer; }
+.eye { margin:0; color:var(--acc); font-size:13px; font-weight:600; }
+/* 폰: 아래 탭. 넓은 화면: 왼쪽 사이드바 */
 nav { position:fixed; inset:auto 0 0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
-nav a { flex:1; text-align:center; padding:16px 0; color:var(--mut); text-decoration:none; }
+nav .brand, nav small { display:none; }
+nav a { flex:1; text-align:center; padding:8px 4px; color:var(--mut); text-decoration:none; font-size:14px; }
+nav a b { display:block; font-size:12px; font-weight:600; }
 nav a[aria-current] { color:var(--acc); font-weight:600; }
+@media (min-width:860px) {
+  main { max-width:none; margin:0 0 0 248px; padding:32px 40px 48px; }
+  main > * { max-width:1080px; }
+  h1 { font-size:26px; margin:2px 0 20px; } .head h1 { font-size:26px; }
+  nav { inset:0 auto 0 0; width:248px; flex-direction:column; gap:6px; padding:28px 14px; border-top:0; border-right:1px solid var(--line); }
+  nav .brand { display:block; margin:0 12px 18px; font-size:17px; font-weight:700; line-height:1.35; }
+  nav a { flex:none; text-align:left; padding:12px 14px; border-radius:12px; font-size:16px; color:var(--ink); }
+  nav a b { font-size:13px; color:var(--acc); } nav small { display:block; margin-top:2px; font-size:13px; font-weight:400; color:var(--mut); }
+  nav a:hover { background:var(--bg); }
+  nav a[aria-current] { background:#256abf; color:#fff; } nav a[aria-current] b, nav a[aria-current] small { color:#fff; }
+  nav a.sub { margin-top:auto; }
+  .mut, li .nm { font-size:14px; } .tag { font-size:13px; } li b { font-size:17px; } li a, li .r { padding:12px 18px; }
+  .cols { display:grid; grid-template-columns:minmax(0,5fr) minmax(0,6fr); gap:32px; align-items:start; }
+  .cols > .card { position:sticky; top:32px; padding:20px; background:var(--card); border:1px solid var(--line); border-radius:16px; }
+  .cols h2 { margin-top:0; font-size:17px; } svg { height:220px; }
+}
 .err { border:1px solid var(--up); border-radius:10px; padding:10px 12px; }
 </style>
 </head>
 <body>
 <main id="app"></main>
-<nav><a href="#/">검색</a><a href="#/rec">추천</a><a href="#/log">기록</a></nav>
+<nav aria-label="기능"><p class="brand">지금 유사하게<br>움직이는 종목</p>
+<a href="#/"><b>기능 1</b>유사 종목 찾기<small>한 종목과 유사하게 움직인 종목</small></a>
+<a href="#/rec"><b>기능 3</b>관심 종목 추천<small>관심 종목과 유사한 다른 종목</small></a>
+<a href="#/log" class="sub"><b>기록</b>내 활동<small>본 종목, 반영 시간, 설정</small></a></nav>
 <script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
@@ -128,7 +151,7 @@ function chart(el, pts, ac) {
 
 // ---------- 검색 ----------
 function search() {
-  app.innerHTML = `<h1>종목 찾기</h1><label><span class="mut">종목 코드나 이름</span>
+  app.innerHTML = `<p class="eye">기능 1</p><h1>유사 종목 찾기</h1><label><span class="mut">종목 코드나 이름</span>
     <input id="q" type="search" autocomplete="off" placeholder="비트코인, NVDA" value="${esc(store.get("q", ""))}"></label><div id="out" style="margin-top:14px"></div>`;
   const q = $("#q"), out = $("#out");
   let t = null, n = 0;
@@ -165,9 +188,9 @@ async function detail(sym, me) {
     if (s.error) { app.innerHTML = `<p class="err">${esc(s.error)}: ${esc(sym)}</p>`; return; }
     if (first) {
       first = false;
-      app.innerHTML = `<div class="head"><div><h1>${esc(sym)}</h1><span class="mut">${esc(s.name)}</span></div><button id="w"></button></div>
-        <p class="price num" id="pr"></p><p class="mut num" id="asof" style="margin-top:0"></p><div id="ch"></div><div id="note" aria-live="polite"></div>
-        <h2 id="h"></h2><div id="seg"></div><div id="sim"><p class="mut">찾는 중…</p></div>`;
+      app.innerHTML = `<div class="cols"><section class="card"><p class="eye">기능 1 · 기준 종목</p><div class="head"><div><h1>${esc(sym)}</h1><span class="mut">${esc(s.name)}</span></div><button id="w"></button></div>
+        <p class="price num" id="pr"></p><p class="mut num" id="asof" style="margin-top:0"></p><div id="ch"></div><div id="note" aria-live="polite"></div></section>
+        <section><h2 id="h"></h2><div id="seg"></div><div id="sim"><p class="mut">찾는 중…</p></div></section></div>`;
       star(s.watched);
       $("#w").onclick = () => toggle(sym, me);
       $("#seg").onclick = e => { const b = e.target.closest("[data-at]"); if (b) { at = b.dataset.at; load(); } };
@@ -223,7 +246,7 @@ async function toggle(sym, me) {
 
 // ---------- 추천 (기능 3) ----------
 async function rec(me) {
-  app.innerHTML = `<h1>관심 종목 기반 추천</h1><div id="out"><p class="mut">불러오는 중…</p></div>`;
+  app.innerHTML = `<p class="eye">기능 3</p><h1>관심 종목 추천</h1><div id="out"><p class="mut">불러오는 중…</p></div>`;
   let at = "auto";
   const load = async () => {
     const seen = store.get("seen", "0");
@@ -236,11 +259,11 @@ async function rec(me) {
         return;
       }
       const no = Object.fromEntries(r.unavailable.map(x => [x.symbol, WHY[x.reason] || x.reason]));
-      $("#out").innerHTML = `<div class="chips">${r.watch.map(x => `<a class="${no[x.symbol] ? "off" : ""}" ${link(x.symbol, "watchlist")}>${esc(x.symbol)}</a>`).join("")}</div>
+      $("#out").innerHTML = `<div class="cols"><section class="card"><h2>내 관심 종목 ${r.watch.length}개</h2><div class="chips">${r.watch.map(x => `<a class="${no[x.symbol] ? "off" : ""}" ${link(x.symbol, "watchlist")}>${esc(x.symbol)}</a>`).join("")}</div>
         ${r.unavailable.map(x => `<p class="mut">${esc(x.symbol)}: 추천에 쓰지 못했습니다. ${esc(no[x.symbol])}.</p>`).join("")}
-        <h2>${r.at === "close" ? "마지막 미국 장에서 같이 움직인 다른 종목" : "지금 같이 움직이는 다른 종목"}</h2>${seg(r)}${closeNote(r)}
-        <label class="row2"><input id="seen" type="checkbox" ${seen === "1" ? "checked" : ""}><span>이미 본 종목도 보기${seen === "0" && r.seen ? ` <span class="mut">(24시간 안에 본 ${r.seen}개 뺌)</span>` : ""}</span></label>
-        ${r.results.length ? `${legend(r)}<ul>${r.results.map(x => row(x, "recommend", r.at)).join("")}</ul>` : `<p class="mut">추천할 종목이 없습니다.</p>`}`;
+        <label class="row2"><input id="seen" type="checkbox" ${seen === "1" ? "checked" : ""}><span>이미 본 종목도 보기${seen === "0" && r.seen ? ` <span class="mut">(24시간 안에 본 ${r.seen}개 뺌)</span>` : ""}</span></label></section>
+        <section><h2>${r.at === "close" ? "마지막 미국 장에서 같이 움직인 다른 종목" : "지금 같이 움직이는 다른 종목"}</h2>${seg(r)}${closeNote(r)}
+        ${r.results.length ? `${legend(r)}<ul>${r.results.map(x => row(x, "recommend", r.at)).join("")}</ul>` : `<p class="mut">추천할 종목이 없습니다.</p>`}</section></div>`;
       document.querySelectorAll("#out [data-at]").forEach(b => b.onclick = () => { at = b.dataset.at; load(); });
       $("#seen").onchange = e => { store.set("seen", e.target.checked ? "1" : "0"); load(); };
     } catch (e) { if (me === seq) $("#out").innerHTML = err(e); }
@@ -252,7 +275,7 @@ async function rec(me) {
 // ---------- 기록 ----------
 async function log(me) {
   const c = cfg();
-  app.innerHTML = `<h1>내 기록</h1><div id="out"><p class="mut">불러오는 중…</p></div>
+  app.innerHTML = `<p class="eye">기록</p><h1>내 활동</h1><div id="out"><p class="mut">불러오는 중…</p></div>
     <details><summary>설정</summary><form id="f">
     <p><label><span class="mut">사용자 이름 (영문·숫자)</span><input name="user" value="${esc(c.user)}" pattern="[A-Za-z0-9_\\-]{1,32}" required></label></p>
     <p><label><span class="mut">서버 주소 (비우면 이 화면과 같은 주소)</span><input name="api" type="url" value="${esc(c.api)}"></label></p>
