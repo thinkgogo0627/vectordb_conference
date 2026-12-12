@@ -63,6 +63,17 @@ bash deploy/pg_backup.sh                                # 덤프 한 번 바로 
   올리기에 성공한 뒤에만 Kafka 오프셋을 커밋하므로 빠지는 메시지는 없고, 중복은 (토픽, 파티션, offset)으로 걸러 낸다.
 - Postgres: 매일 22:00 UTC에 `market/pgdump/YYYY-MM-DD.dump`, 최근 3개만 남긴다.
 
+## 8. 기능 3과 앱 API
+```bash
+.venv/bin/python -m market.names                       # 종목 이름 (한 번)
+sudo systemctl restart market@vector_worker            # /recommend가 들어간 새 코드
+sudo systemctl enable --now market@session_worker market@api
+curl -s "http://127.0.0.1:8790/api/symbols?q=NVDA"
+```
+- API는 서버 안(127.0.0.1:8790)에서만 듣는다. 보안 그룹은 그대로 둔다.
+- 밖으로 열기 전에 `.env`에 `MARKET_API_TOKEN`(긴 무작위 값)과 `MARKET_API_ORIGINS`(화면 주소)를 넣고 `market@api`를 재시작한다.
+  토큰이 없으면 터널을 거친 요청은 모두 거절된다.
+
 ## 운영
 - 상태: `systemctl status 'market@*'`, `docker compose -f deploy/docker-compose.server.yml ps`
 - 로그: `journalctl -u market@<이름> -f`

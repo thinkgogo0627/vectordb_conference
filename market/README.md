@@ -1,6 +1,6 @@
 # market/: 업비트 + 미국 주식 실시간 파이프라인
 
-설계는 [docs/design/market-reco.md](../docs/design/market-reco.md)에 있다. 지금 구현된 것은 ① 수집과 ② 1분봉 정규화다.
+설계는 [docs/design/market-reco.md](../docs/design/market-reco.md)에 있다. 구현된 것: 수집, 1분봉 정규화, 기능 1(지금 비슷한 종목), 기능 3(관심 종목 추천)의 (a)와 모바일 화면. 기능 2(희귀도)는 아직 없다.
 
 ## 수집기
 
@@ -84,3 +84,28 @@ python -m market.similar                               # 상태: 인덱스 종�
 ```
 
 미국 주식 벡터는 창이 정규장 안에 있어야 해서 장 시작 60분 뒤(한국 시간 겨울 00:30)부터 나온다.
+
+## 기능 3 "관심 종목 추천"과 화면 (`names`, `session_worker`, `api`, `web/`)
+
+```
+화면(web/index.html) ─ 조회·관심 추가/해제 → api ─→ Kafka user.events → session_worker → Postgres user_event, user_watch
+화면 ← 추천 ← api (관심 종목을 DB에서 읽음) ← vector_worker /recommend
+```
+
+| 모듈 | 하는 일 |
+|---|---|
+| `names.py` | 종목 이름(`symbol_name`). 업비트 한글 이름, Alpaca 회사 이름 |
+| `session_worker.py` | `user.events`를 읽어 기록(`user_event`)과 지금 관심 종목(`user_watch`)을 한 트랜잭션으로 쓴다. 같은 이벤트를 다시 읽어도 결과가 같다. 한 번에 하나만 띄운다 |
+| `vector_worker.py` `/recommend` | 관심 종목 중 하나와 가장 가까운 종목을 이유(`because`)와 함께 준다. 관심 종목, 그와 같은 기초자산, 24시간 안에 본 종목은 뺀다. 한 관심 종목이 결과를 다 차지하지 못하게 개수를 제한한다 |
+| `api.py` | 화면과 JSON API (8790). 접근 제한은 파일 맨 위 설명을 본다 |
+| `web/index.html` | 모바일 화면 한 장. 빌드 없이 그대로 배포한다 |
+
+```bash
+python -m market.names                # 한 번 (종목 목록을 바꿨으면 다시)
+python -m market.session_worker
+python -m market.api                  # http://localhost:8790  (수집기, bar_builder, vector_worker가 켜져 있어야 한다)
+```
+
+- 이벤트 종류: `view`(종목을 열었다), `watch_add`, `watch_remove`, `rec_reflected`(관심 종목을 바꾼 뒤 추천에 반영되기까지 화면이 잰 시간, `meta.ms`).
+- `surface`는 어디서 눌렀는지(검색, 비슷한 종목, 추천 …), `origin`은 사람(`human`)인지 가상 사용자(`sim`)인지다.
+- 로컬에서는 `alpaca_collector`를 켜지 않는다. 키 하나에 연결이 1개라 서버 수집이 끊긴다.

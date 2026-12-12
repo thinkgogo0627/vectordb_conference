@@ -19,6 +19,7 @@ T_ALPACA = {                       # Alpaca 메시지 종류(T) → 토픽
     "x": "raw.alpaca.trade_fix",   # 체결 취소
 }
 T_COLLECTOR = "raw.collector.events"   # 연결·끊김·구독 응답·오류 (끊긴 구간 기록)
+T_USER = "user.events"                 # 앱 사용자 이벤트 (기능 3). 키 = user_id
 SESSION_START = "_session_start"       # 수집기가 (재)연결할 때 데이터 토픽에 넣는 표지. 토픽이 1파티션이라 순서가 보장된다
 
 

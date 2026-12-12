@@ -59,3 +59,34 @@ CREATE TABLE IF NOT EXISTS symbol_status (
     built_ts     BIGINT NOT NULL,
     PRIMARY KEY (source, symbol)
 );
+
+-- 종목 이름 (market.names가 만든다). 화면 표시와 검색용
+CREATE TABLE IF NOT EXISTS symbol_name (
+    source TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    name   TEXT NOT NULL,                          -- '비트코인' | 'NVIDIA Corporation'
+    PRIMARY KEY (source, symbol)
+);
+
+-- ⑦ 사용자 이벤트 기록 (기능 3). market.session_worker가 Kafka user.events를 읽어 쓴다.
+-- 같은 event_id는 한 번만 들어간다 (Kafka를 다시 읽어도 결과가 같다).
+CREATE TABLE IF NOT EXISTS user_event (
+    event_id   TEXT   PRIMARY KEY,
+    user_id    TEXT   NOT NULL,
+    type       TEXT   NOT NULL,                    -- watch_add | watch_remove | view | rec_reflected
+    symbol     TEXT   NOT NULL,
+    surface    TEXT   NOT NULL,                    -- 어디서 눌렀나: search | similar | recommend | watchlist | detail
+    origin     TEXT   NOT NULL,                    -- human | sim (가상 사용자)
+    meta       JSONB  NOT NULL DEFAULT '{}',
+    recv_ts    BIGINT NOT NULL,                    -- API가 받은 시각 (ms)
+    applied_ts BIGINT NOT NULL                     -- DB에 반영한 시각 (ms)
+);
+CREATE INDEX IF NOT EXISTS user_event_user ON user_event (user_id, recv_ts DESC);
+
+-- 지금 관심 종목. user_event의 watch_add/watch_remove를 순서대로 적용한 결과
+CREATE TABLE IF NOT EXISTS user_watch (
+    user_id  TEXT   NOT NULL,
+    symbol   TEXT   NOT NULL,
+    added_ts BIGINT NOT NULL,
+    PRIMARY KEY (user_id, symbol)
+);

@@ -879,3 +879,29 @@
   - NVDY(엔비디아 커버드콜 ETF)가 NVDA 결과 2위로 나왔다. 상품군에 넣지 않았다.
   - `ANT`는 벡터 없음(no_data). 수집 대상에 없는 종목으로 보인다.
 - 설계 피드백: 없음
+
+## 무관: 기능 3 관심 종목 추천과 모바일 화면 (2026-12-12) — 부분 완료
+- 브랜치/커밋: `feat/market-collector` / 미커밋
+- 변경 범위:
+  - `market/vector_worker.py`: `/recommend`(기능 3 (a)), `/symbol`(최근 60분 시세), 결과에 60분 등락
+  - 새 파일: `market/session_worker.py`(user.events → Postgres), `market/api.py`(앱 API, 접근 제한), `market/names.py`(종목 이름), `web/index.html`(모바일 화면), `tests/test_market_reco.py`
+  - `market/schema.sql`: `symbol_name`, `user_event`, `user_watch`
+  - `market/backfill.py`: `upbit-gap`이 상장 폐지된 코인(404) 하나 때문에 멈추던 문제 수정. 서버에도 있던 문제다
+  - `market/README.md`, `docs/design/market-reco.md` 2·3·6절
+  - 무관 사유: T-xx가 없는 확장 작업(기능 3)이다.
+- 계획과 달라진 점:
+  - Redis 대신 Postgres를 쓴다 (사용자가 몇 명뿐이다).
+  - 기능 3 (b)(드물게 움직이는 종목)는 기능 2가 없어 뺐다.
+  - 세션 처리기는 Kafka 그룹 구독 대신 파티션을 직접 잡는다. 구독으로는 재시작 뒤 첫 이벤트 반영에 8.8초가 걸렸다.
+- 검증 (로컬, 코인 실시간 + 11-25 미국 장중 재생):
+  - market 테스트 33개 통과 (새로 8개) [충족]
+  - 관심 종목 변경 → 추천 반영: p50 0.023초, p95 0.103초, 최대 0.195초 (n=100, 같은 PC, 동시 사용자 1명, 코인 약 60종목) [충족]
+  - 미국 + 코인 1,841종목에서 추천 API 응답: p50 45ms, p95 67ms (n=30) [충족]
+  - 추천 내용: 관심 NVDA·OXY·KRW-BTC → OXY 이유로 DVN·HAL·XLE·XOM·CNQ(모두 에너지), 본 종목은 다음 추천에서 빠짐 [충족]
+  - 화면(375px): 검색 → 종목 → 관심 추가 → 추천 → 기록까지 눌러 확인 [충족]
+  - 접근 제한: 토큰 없음·틀림 401, 터널을 거친 요청은 토큰 없는 서버에서 401, 허용하지 않은 주소에는 CORS 허용 없음 [충족]
+  - 실제 폰, 미국 장중 실시간, 서버 [미실행]
+- 남은 불확실성·후속:
+  - 코인의 평소 값은 11-25 기준 그대로 썼다 (기능 확인용).
+  - 서버 반영, Cloudflare Tunnel, Vercel 배포가 남았다. 가상 사용자 시뮬레이터도 없다.
+- 설계 피드백: 없음

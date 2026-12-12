@@ -1,8 +1,10 @@
 """⑤·⑥ 벡터 워커: CDC(market.public.bars_1m) → 종목별 최근 1분봉 → 30차원 상태 벡터 → 현재 상태 인덱스(Flat).
-기능 1 "지금 비슷하게 움직이는 종목"을 HTTP로 제공한다.
+기능 1 "지금 비슷하게 움직이는 종목"과 기능 3(a) "관심 종목과 비슷한 종목"을 HTTP로 제공한다.
 
     python -m market.vector_worker                     # http://localhost:8780
     curl "localhost:8780/similar?symbol=KRW-BTC&k=10&scope=all"
+    curl "localhost:8780/recommend?symbols=NVDA,KRW-BTC&exclude=AMD&k=10"
+    curl "localhost:8780/symbol?symbol=KRW-BTC"
     curl "localhost:8780/status"
 
 - 시작: Kafka 끝 오프셋을 먼저 잡고 → DB에서 최근 80분 1분봉을 읽은 뒤 → 잡아 둔 오프셋부터 CDC를 소비한다.
@@ -35,6 +37,7 @@ from .store import Store
 
 KEEP_MIN = 80
 SETTLE_S = 1.0
+OLD_MS = 15 * MIN                  # 추천: 가장 최신 소스보다 이만큼 뒤처진 벡터는 '지금'이 아니다 (장 마감한 미국 주식)
 
 
 def _ms(ts) -> int:
@@ -174,6 +177,13 @@ class Worker:
                   + (f" | 수집기 수신→검색 가능 p50 {np.percentile(l, 50) / 1000:.2f}s p95 {np.percentile(l, 95) / 1000:.2f}s"
                      if l is not None else ""), flush=True)
 
+    def _item(self, kk: tuple[str, str], dist: float, now: int) -> dict:
+        _, t, built, info = self.index[kk]
+        return {"symbol": kk[1], "asset_class": self.cls[kk], "distance": round(float(dist), 4),
+                "ret60": round(info["close"] / info["c0"] - 1, 6),              # 창 60분 동안의 등락
+                "as_of": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat(),
+                "indexed_s_ago": round((now - built) / 1000, 1)}
+
     # ---------- 검색 (기능 1) ----------
     def similar(self, symbol: str, k: int, scope: str, include_stale: bool, fold: bool = True) -> dict:
         """가까운 순 top-k. fold면 같은 기초자산을 접는다:
@@ -200,10 +210,7 @@ class Worker:
             now = int(time.time() * 1000)
 
             def item(i, dd):
-                kk = self.keys[i]
-                return {"symbol": kk[1], "asset_class": self.cls[kk], "distance": round(float(dd), 4),
-                        "as_of": datetime.fromtimestamp(self.index[kk][1] / 1000, timezone.utc).isoformat(),
-                        "indexed_s_ago": round((now - self.index[kk][2]) / 1000, 1)}
+                return self._item(self.keys[i], dd, now)
 
             res, same_q, kept = [], [], []                       # kept: (key, 결과 항목)
             for j in o:
@@ -228,6 +235,75 @@ class Worker:
             return {"symbol": symbol, "as_of": datetime.fromtimestamp(tq / 1000, timezone.utc).isoformat(),
                     "indexed_s_ago": round((now - built_q) / 1000, 1), "candidates": int(len(idx)),
                     "same_underlying": same_q, "results": res}
+
+    # ---------- 추천 (기능 3 (a)) ----------
+    def recommend(self, symbols: list[str], exclude: set[str], k: int, scope: str = "all") -> dict:
+        """관심 종목 중 하나와 가장 가까운 순 top-k. because = 그 관심 종목.
+        - 관심 종목, 그와 같은 기초자산, exclude(이미 본 종목)는 뺀다. 결과끼리 같은 기초자산이면 접는다 (기능 1과 같다).
+        - 한 관심 종목이 결과를 다 차지하지 않게, 관심 종목마다 ceil(k / 관심 종목 수) + 1개까지만 넣는다.
+        - 지금 벡터가 없는 관심 종목(장 마감, 거래 부족)은 unavailable에 이유와 함께 돌려준다."""
+        with self.lock:
+            newest = max(self.computed_t.values(), default=0)
+
+            def is_now(kk):
+                t = self.index[kk][1]
+                return t >= self.computed_t.get(kk[0], t) and t >= newest - OLD_MS
+
+            ref_of = {kk[1]: kk for kk in self.refs}
+            watch = [ref_of[s] for s in dict.fromkeys(symbols) if s in ref_of]
+            used = [kk for kk in watch if kk in self.index and is_now(kk)]
+            unavailable = [{"symbol": kk[1], "reason": "old" if kk in self.index else self._reason(kk)}
+                           for kk in watch if kk not in used]
+            unavailable += [{"symbol": s, "reason": "unknown_symbol"} for s in dict.fromkeys(symbols) if s not in ref_of]
+            out = {"used": [kk[1] for kk in used], "unavailable": unavailable, "candidates": 0, "results": []}
+            if not used:
+                return out
+            wset = set(watch)
+            idx = [i for i, kk in enumerate(self.keys)
+                   if kk not in wset and kk[1] not in exclude and (scope == "all" or self.cls[kk] == scope)
+                   and is_now(kk) and not any(self.same(w, kk) for w in watch)]
+            out["candidates"] = len(idx)
+            if not idx:
+                return out
+            Q = np.stack([self.index[kk][0] for kk in used])
+            D = np.linalg.norm(self.mat[idx][:, None, :] - Q[None, :, :], axis=2)      # (후보, 관심 종목)
+            best = D.argmin(axis=1)
+            dist = D.min(axis=1)
+            cap = -(-k // len(used)) + 1
+            n_by = defaultdict(int)
+            now = int(time.time() * 1000)
+            kept = []
+            for j in np.argsort(dist):
+                kk = self.keys[idx[j]]
+                host = next((x for x in kept if self.same(x[0], kk)), None)
+                if host is not None:
+                    host[1]["same_underlying"].append(kk[1])
+                    continue
+                if len(out["results"]) >= k or n_by[best[j]] >= cap:
+                    continue
+                n_by[best[j]] += 1
+                it = self._item(kk, dist[j], now) | {"because": used[best[j]][1], "same_underlying": []}
+                out["results"].append(it)
+                kept.append((kk, it))
+            return out
+
+    def _reason(self, kk: tuple[str, str]) -> str:
+        return self.reasons.get(kk, "no_data") if self.refs[kk].in_universe else "not_in_universe"
+
+    def symbol(self, symbol: str) -> dict:
+        """한 종목의 최근 60분: 1분봉 종가, 등락, 벡터 상태."""
+        with self.lock:
+            kk = next((x for x in self.refs if x[1] == symbol), None)
+            if kk is None:
+                return {"symbol": symbol, "error": "모르는 종목", "reason": "unknown_symbol"}
+            bars = self.bars.get(kk, {})
+            end = max(bars, default=0)
+            pts = [[m, bars[m][3]] for m in sorted(bars) if m > end - 60 * MIN]
+            return {"symbol": symbol, "asset_class": self.cls[kk], "points": pts,
+                    "reason": "ok" if kk in self.index else self._reason(kk),
+                    "price": pts[-1][1] if pts else None,
+                    "ret60": round(pts[-1][1] / bars[pts[0][0]][0] - 1, 6) if pts else None,
+                    "as_of": datetime.fromtimestamp((end + MIN) / 1000, timezone.utc).isoformat() if pts else None}
 
     def status(self) -> dict:
         def pct(dq):
@@ -258,6 +334,11 @@ def serve(w: Worker, port: int) -> None:
             if u.path == "/similar":
                 body = w.similar(q.get("symbol", ""), int(q.get("k", 10)), q.get("scope", "all"), q.get("stale") == "1",
                                  fold=q.get("fold", "1") != "0")
+            elif u.path == "/recommend":
+                body = w.recommend([x for x in q.get("symbols", "").split(",") if x],
+                                   {x for x in q.get("exclude", "").split(",") if x}, int(q.get("k", 10)), q.get("scope", "all"))
+            elif u.path == "/symbol":
+                body = w.symbol(q.get("symbol", ""))
             elif u.path == "/status":
                 body = w.status()
             else:
