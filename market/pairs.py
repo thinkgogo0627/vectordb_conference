@@ -12,6 +12,8 @@
   - |상관| >= REVIEW_CORR(0.85)인데 목록에 없는 쌍은 검토 후보로 출력한다. 사람이 보고 목록에 넣는다.
 - 묶음을 사슬로 잇지 않는다. 목록 묶음과 자동 쌍만 같은 기초자산이다.
 - 구성종목과 그 ETF(엔비디아 ↔ 반도체 ETF)는 기준이 애매해서 묶지 않는다.
+- 같은 상관으로 **평소 짝**(symbol_usual: 종목마다 상관 상위 50개, 같은 기초자산 제외)도 저장한다. 기능 1·3이 결과에
+  "평소에도 비슷 / 지금만 비슷"을 표시하는 데 쓴다.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from .store import Store
 AUTO_CORR = 0.98            # 목록에 없어도 자동으로 묶는 상관
 REVIEW_CORR = 0.85          # 검토 후보로 보여 줄 상관
 STORE_MIN = 0.8             # 이 이상인 상관은 저장해 둔다 (show용)
+USUAL_K = 50                # 평소 짝: 종목마다 상관 상위 몇 개까지
 MIN_N = 200                 # 겹친 5분 수익률이 이보다 적으면 상관을 믿지 않는다 (약 2.5거래일)
 MANUAL = Path(__file__).with_name("same_underlying_manual.json")
 
@@ -76,6 +79,21 @@ def same_pairs(keys, c, n, thr: float = STORE_MIN):
     ii, jj = np.where(np.abs(np.nan_to_num(c)) >= thr)
     for i, j in zip(ii, jj):
         out.append((*keys[i], *keys[j], float(c[i, j]), int(n[i, j])))
+    return out
+
+
+def usual_rows(keys, c, same: set, k: int = USUAL_K):
+    """종목마다 상관이 높은 순 상위 k개: (source_a, a, source_b, b, rank, corr). 같은 기초자산은 빼고 순위를 매긴다."""
+    pos = {x: i for i, x in enumerate(keys)}
+    c = c.copy()
+    for a, b in same:
+        if a in pos and b in pos:
+            c[pos[a], pos[b]] = np.nan
+    out = []
+    for i, ka in enumerate(keys):
+        row = np.nan_to_num(c[i], nan=-np.inf)
+        o = [j for j in np.argsort(-row)[:k] if np.isfinite(row[j])]
+        out += [(*ka, *keys[j], r, float(row[j])) for r, j in enumerate(o, 1)]
     return out
 
 
@@ -156,6 +174,13 @@ def build(days: int, store: Store) -> None:
         cur.executemany("""INSERT INTO symbol_pair (source_a, symbol_a, source_b, symbol_b, corr, n, manual, same, asof)
                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                         [(*ka, *kb, cc, nn, m, s, asof) for (ka, kb), (cc, nn, m, s) in dec.items()])
+        cur.execute("DELETE FROM symbol_usual")
+        if c is not None:
+            with cur.copy("COPY symbol_usual (source_a, symbol_a, source_b, symbol_b, rank, corr, until) FROM STDIN") as cp:
+                usual = usual_rows(keys, c, {k for k, v in dec.items() if v[3]})
+                for r in usual:
+                    cp.write_row((*r, dates[-1]))
+            print(f"[pairs] 평소 짝 {len({r[:2] for r in usual})}종목 × 최대 {USUAL_K}개", flush=True)
     store.conn.commit()
 
     # 요약
@@ -191,6 +216,18 @@ def load(store: Store) -> dict[tuple[str, str], dict[tuple[str, str], float | No
             out[(sa, a)][(sb, b)] = c
     store.conn.commit()
     return out
+
+
+def load_usual(store: Store) -> tuple[dict[tuple[str, str], dict[tuple[str, str], int]], str | None]:
+    """{종목: {평소 짝: 순위}}, 계산에 쓴 마지막 거래일."""
+    out: dict = defaultdict(dict)
+    until = None
+    with store.conn.cursor() as cur:
+        cur.execute("SELECT source_a, symbol_a, source_b, symbol_b, rank, until FROM symbol_usual")
+        for sa, a, sb, b, r, until in cur.fetchall():
+            out[(sa, a)][(sb, b)] = r
+    store.conn.commit()
+    return dict(out), until and until.isoformat()
 
 
 def main() -> None:

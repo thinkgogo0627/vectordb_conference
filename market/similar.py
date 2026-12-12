@@ -41,7 +41,8 @@ def main() -> None:
                                                 for x in r["same_underlying"]))
     for i, x in enumerate(r["results"], 1):
         more = f"  + {', '.join(x['same_underlying'])}" if x.get("same_underlying") else ""
-        print(f"{i:2d}. {x['symbol']:<12} {x['asset_class']:<9} 거리 {x['distance']:.3f}  ({x['as_of'][11:16]} 기준){more}")
+        usual = "" if "usual_rank" not in x else f"  평소 {x['usual_rank']}위" if x["usual_rank"] else "  지금만"
+        print(f"{i:2d}. {x['symbol']:<12} {x['asset_class']:<9} 거리 {x['distance']:.3f}  ({x['as_of'][11:16]} 기준){usual}{more}")
 
 
 if __name__ == "__main__":

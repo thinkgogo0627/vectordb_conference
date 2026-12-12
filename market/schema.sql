@@ -46,6 +46,16 @@ ALTER TABLE symbol_pair ALTER COLUMN corr DROP NOT NULL;
 ALTER TABLE symbol_pair ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT false;   -- 상품군 목록에 있음
 ALTER TABLE symbol_pair ADD COLUMN IF NOT EXISTS same   BOOLEAN NOT NULL DEFAULT false;   -- 같은 기초자산 (목록 또는 |corr| >= 0.98)
 
+-- 평소 짝 (market.pairs가 만든다): 최근 거래일들에 가장 비슷하게 움직인 종목 순위. 같은 기초자산은 뺀다. 한 방향 저장.
+CREATE TABLE IF NOT EXISTS symbol_usual (
+    source_a TEXT NOT NULL, symbol_a TEXT NOT NULL,
+    source_b TEXT NOT NULL, symbol_b TEXT NOT NULL,
+    rank     SMALLINT NOT NULL,                -- 1 = 상관이 가장 높음
+    corr     DOUBLE PRECISION NOT NULL,
+    until    DATE NOT NULL,                    -- 계산에 쓴 마지막 미국 거래일
+    PRIMARY KEY (source_a, symbol_a, source_b, symbol_b)
+);
+
 -- 거래 정지·재개 (Alpaca statuses). 종목마다 최신 상태 한 행. 이력은 CDC로 남는다.
 CREATE TABLE IF NOT EXISTS symbol_status (
     source       TEXT   NOT NULL,

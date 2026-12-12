@@ -11,7 +11,7 @@
 @media (prefers-color-scheme: dark) { :root {
   --bg:#0d0d0d; --card:#1a1a19; --ink:#fff; --mut:#a3a29b; --line:#2c2c2a; --acc:#3987e5; --up:#f07878; --down:#79a9f5; } }
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, -apple-system, "Malgun Gothic", sans-serif; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, -apple-system, "Malgun Gothic", sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
 main { max-width:560px; margin:0 auto; padding:16px 16px calc(84px + env(safe-area-inset-bottom)); }
 h1 { font-size:20px; margin:4px 0 12px; } h2 { font-size:15px; margin:22px 0 8px; }
 p { margin:8px 0; } .mut { color:var(--mut); font-size:13px; } .num { font-variant-numeric:tabular-nums; }
@@ -27,6 +27,8 @@ li + li { border-top:1px solid var(--line); }
 li a, li .r { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:10px 14px; color:inherit; text-decoration:none; }
 li b { overflow-wrap:anywhere; } li .nm { font-weight:400; color:var(--mut); font-size:13px; }
 li .why { grid-column:1/-1; }
+.tag { display:inline-block; padding:1px 8px; margin-right:6px; border:1px solid var(--line); border-radius:10px; font-size:12px; }
+.tag.new { border-color:var(--acc); color:var(--ink); font-weight:600; }
 .up { color:var(--up); } .down { color:var(--down); }
 .head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; } .head h1 { margin:0; }
 .price { font-size:26px; font-weight:600; margin:10px 0 0; } .price span { font-size:16px; }
@@ -88,8 +90,14 @@ const day = t => new Date(t).toLocaleString("ko-KR", { month: "long", day: "nume
 const seg = r => r.us_live || !r.close_at ? "" : `<div class="seg" role="group" aria-label="비교 시점">${[["now", "지금 (코인만)"], ["close", "마지막 미국 장"]].map(([v, t]) =>
   `<button data-at="${v}" class="${r.at === v ? "on" : ""}" aria-pressed="${r.at === v}">${t}</button>`).join("")}</div>`;
 const closeNote = r => r.at === "close" ? `<p class="mut num">지금 시세가 아닙니다. 미국 장이 닫혀 있어 마지막 장의 끝 60분(${day(r.close_at)}까지)으로 비교했습니다.</p>` : "";
+// 평소 짝 표시: 최근 거래일들의 상관 순위(market.pairs). usual_rank가 없으면(계산 못 한 종목) 표시하지 않는다
+const tag = (x, at) => !("usual_rank" in x) ? "" : x.usual_rank ? `<span class="tag">평소에도 비슷 · ${x.usual_rank}위</span>` : `<span class="tag new">${at === "close" ? "그때만" : "지금만"} 비슷</span>`;
+const legend = r => {
+  const t = r.results.filter(x => "usual_rank" in x), n = t.filter(x => !x.usual_rank).length;
+  return t.length ? `<p class="mut num">${t.length}개 중 <b>${n}개</b>는 ${r.at === "close" ? "그때만" : "지금만"} 비슷합니다. 평소 짝은 최근 약 한 달(${Number(r.usual_until.slice(5, 7))}월 ${Number(r.usual_until.slice(8))}일까지) 동안 가장 비슷하게 움직인 ${r.usual_k}개입니다.</p>` : "";
+};
 const row = (x, f, at) => `<li><a ${link(x.symbol, f)}><b>${esc(x.symbol)} <span class="nm">${esc(x.name)}</span></b>${pct(x.ret60)}
-  <span class="mut why num">${x.because ? `<b>${esc(x.because)}</b>와 ${at === "close" ? "그때" : "최근"} 60분 움직임이 비슷${at === "close" ? "했음" : "함"} · ` : ""}거리 ${x.distance.toFixed(2)}${at === "close" ? "" : ` · ${hm(x.as_of)} 시세`}${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
+  <span class="mut why num">${tag(x, at)}${x.because ? `<b>${esc(x.because)}</b>와 ${at === "close" ? "그때" : "최근"} 60분 움직임이 비슷${at === "close" ? "했음" : "함"} · ` : ""}거리 ${x.distance.toFixed(2)}${at === "close" ? "" : ` · ${hm(x.as_of)} 시세`}${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
 
 function chart(el, pts, ac) {
   const W = 360, H = 150, P = 8, B = 14, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
@@ -174,7 +182,7 @@ async function detail(sym, me) {
       $("#sim").innerHTML = r.error ? no(r.reason)
         : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 비슷합니다.</p>
           ${r.same_underlying.length ? `<p class="mut">같은 기초자산이라 뺌: ${r.same_underlying.map(x => esc(x.symbol)).join(", ")}</p>` : ""}
-          <ul>${r.results.map(x => row(x, "similar", r.at)).join("")}</ul>`;
+          ${legend(r)}<ul>${r.results.map(x => row(x, "similar", r.at)).join("")}</ul>`;
     } catch (e) { if (me === seq) $("#sim").innerHTML = err(e); }
   };
   await load();
@@ -227,7 +235,7 @@ async function rec(me) {
         ${r.unavailable.map(x => `<p class="mut">${esc(x.symbol)}: 추천에 쓰지 못했습니다. ${esc(no[x.symbol])}.</p>`).join("")}
         <h2>${r.at === "close" ? "마지막 미국 장에서 같이 움직인 다른 종목" : "지금 같이 움직이는 다른 종목"}</h2>${seg(r)}${closeNote(r)}
         <label class="row2"><input id="seen" type="checkbox" ${seen === "1" ? "checked" : ""}><span>이미 본 종목도 보기${seen === "0" && r.seen ? ` <span class="mut">(24시간 안에 본 ${r.seen}개 뺌)</span>` : ""}</span></label>
-        ${r.results.length ? `<ul>${r.results.map(x => row(x, "recommend", r.at)).join("")}</ul>` : `<p class="mut">추천할 종목이 없습니다.</p>`}`;
+        ${r.results.length ? `${legend(r)}<ul>${r.results.map(x => row(x, "recommend", r.at)).join("")}</ul>` : `<p class="mut">추천할 종목이 없습니다.</p>`}`;
       document.querySelectorAll("#out [data-at]").forEach(b => b.onclick = () => { at = b.dataset.at; load(); });
       $("#seen").onchange = e => { store.set("seen", e.target.checked ? "1" : "0"); load(); };
     } catch (e) { if (me === seq) $("#out").innerHTML = err(e); }

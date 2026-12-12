@@ -73,7 +73,7 @@ python -m market.verify_upbit --since 2026-11-24T16:35:00Z --until 2026-11-24T16
 python -m market.backfill upbit --days 7 --top 150     # 업비트: 24시간 거래대금 상위 150종목, 7일
 python -m market.backfill alpaca --days 20             # 미국: 상장 전 종목, 직전 20거래일 IEX (약 1시간)
 python -m market.backfill upbit-gap --hours 2          # 실시간 수집 시작 전 빈 구간 메우기 (평소 값은 그대로)
-python -m market.pairs build                           # 같은 기초자산 쌍 (벡터 워커 시작 전, 과거 데이터를 넣은 뒤)
+python -m market.pairs build                           # 같은 기초자산 쌍과 평소 짝 (벡터 워커 시작 전, 과거 데이터를 넣은 뒤)
 python -m market.pairs show KRW-BTC                    # 한 종목의 짝과 상관
 python -m market.cdc register                          # 과거 데이터를 다 넣은 뒤에 등록 (넣는 중에 등록하면 수백만 행이 CDC로 흐른다)
 python -m market.vector_worker
@@ -108,6 +108,9 @@ python -m market.api                  # http://localhost:8790  (수집기, bar_b
 
 - 시점(`at`): 미국 장이 닫혀 있고 미국 주식이 끼어 있으면 마지막 정규장의 끝 60분(`close`)으로, 아니면 지금(`now`)으로 비교한다.
   명령으로는 `python -m market.similar NVDA --close`.
+- 평소 짝 표시: `pairs build`가 최근 20거래일 상관 상위 50개를 `symbol_usual`에 저장한다. 검색·추천 결과의 `usual_rank`가 순위면
+  "평소에도 비슷", null이면 "지금만 비슷"이다. 다시 만든 뒤에는 벡터 워커를 재시작한다.
+- 테마 ETF와의 차이 평가: `python -m market.eval_theme` (약 15분). 결과는 `docs/results/market_theme/result.json`, 해석은 worklog 2026-12-12.
 - 이벤트 종류: `view`(종목을 열었다), `watch_add`, `watch_remove`, `rec_reflected`(관심 종목을 바꾼 뒤 추천에 반영되기까지 화면이 잰 시간, `meta.ms`).
 - `surface`는 어디서 눌렀는지(검색, 비슷한 종목, 추천 …), `origin`은 사람(`human`)인지 가상 사용자(`sim`)인지다.
 - 로컬에서는 `alpaca_collector`를 켜지 않는다. 키 하나에 연결이 1개라 서버 수집이 끊긴다.

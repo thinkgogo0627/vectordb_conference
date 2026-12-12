@@ -2,7 +2,7 @@
 import numpy as np
 
 from market.features import MIN, Ref
-from market.pairs import MANUAL, corr_matrix, decide, load_manual, manual_pairs, returns_grid, same_pairs
+from market.pairs import MANUAL, corr_matrix, decide, load_manual, manual_pairs, returns_grid, same_pairs, usual_rows
 from market.vector_worker import Worker
 from tests.test_market_vector_worker import T0, after
 
@@ -87,3 +87,22 @@ def test_manual_file_is_valid():
     syms = [s for g in m["groups"] for s in g["symbols"]]
     assert len(syms) == len(set(syms)), "한 종목이 두 상품군에 들어 있다"
     assert "KRW-BTC" in syms and "IBIT" in syms
+
+
+def test_usual_rank_skips_same_underlying_and_unknown_corr():
+    keys = [("s", x) for x in "ABCD"]
+    nan = np.nan
+    c = np.array([[nan, 0.99, 0.5, 0.7], [0.99, nan, nan, -0.9], [0.5, nan, nan, 0.1], [0.7, -0.9, 0.1, nan]])
+    rows = usual_rows(keys, c, {(keys[0], keys[1]), (keys[1], keys[0])}, k=2)
+    got = {(r[1], r[3]): r[4] for r in rows}
+    assert got == {("A", "D"): 1, ("A", "C"): 2, ("B", "D"): 1, ("C", "A"): 1, ("C", "D"): 2, ("D", "A"): 1, ("D", "C"): 2}
+
+
+def test_similar_marks_usual_or_only_now():
+    w = _worker()
+    u = lambda s: ("upbit", s)
+    assert "usual_rank" not in w.similar("KRW-A", 3, "all", False)["results"][0]        # 평소 짝을 모르는 종목
+    w.usual = {u("KRW-A"): {u("KRW-B"): 7}}
+    assert {x["symbol"]: x["usual_rank"] for x in w.similar("KRW-A", 3, "all", False)["results"]} == {"KRW-B": 7, "KRW-C": None}
+    r = w.recommend(["KRW-A"], set(), 3)["results"]
+    assert {x["symbol"]: x["usual_rank"] for x in r} == {"KRW-B": 7, "KRW-C": None}     # 이유가 된 관심 종목이 보기에

@@ -15,6 +15,7 @@
 - 미국 장이 닫혀 있을 때를 위해 "마지막 미국 장" 시점(at=close)을 따로 둔다: 마지막 정규장의 끝 60분으로 미국 주식과
   코인을 둘 다 계산한다. 같은 60분끼리만 비교하고, 지금 코인과 어제 주식을 섞지 않는다.
 - 같은 기초자산(market.pairs: BTC ↔ IBIT, NVDA ↔ NVDL)은 결과에서 접는다. 시작할 때 symbol_pair를 읽는다.
+- 결과마다 평소 짝 순위(usual_rank)를 붙인다: 최근 20거래일 상관 상위 50위 안이면 순위, 아니면 null(지금만 비슷).
 - 지연: 1분봉마다 (인덱스에 반영된 시각 − 수집기 수신 시각), (반영 − bar_builder 쓰기)를 호스트 시계로 잰다.
 """
 from __future__ import annotations
@@ -71,6 +72,8 @@ class Worker:
         self.keys: list[tuple[str, str]] = []
         self.stats = defaultdict(int)
         self.pairs: dict[tuple[str, str], dict[tuple[str, str], float]] = {}     # 같은 기초자산 후보 (market.pairs)
+        self.usual: dict[tuple[str, str], dict[tuple[str, str], int]] = {}       # 평소 짝 순위 (market.pairs)
+        self.usual_until: str | None = None
 
         self.close: SimpleNamespace | None = None       # 마지막 미국 장 시점. _view와 같은 모양
         self.was_live: bool | None = None
@@ -97,7 +100,8 @@ class Worker:
     def _when(self, v: SimpleNamespace) -> dict:
         t = self.close.t if self.close else None
         return {"at": v.at, "us_live": self.us_live(),
-                "close_at": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat() if t else None}
+                "close_at": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat() if t else None,
+                "usual_k": pairs.USUAL_K, "usual_until": self.usual_until}
 
     @staticmethod
     def last_us_t(cur) -> int | None:
@@ -164,6 +168,14 @@ class Worker:
         self.pairs = pairs.load(self.store)
         n = sum(len(d) for d in self.pairs.values()) // 2
         print(f"[vec] 같은 기초자산 쌍 {n}개 (상품군 목록 + |상관| >= {pairs.AUTO_CORR})", flush=True)
+
+    def load_usual(self) -> None:
+        self.usual, self.usual_until = pairs.load_usual(self.store)
+        print(f"[vec] 평소 짝 {len(self.usual)}종목 (~{self.usual_until}). 0이면 python -m market.pairs build", flush=True)
+
+    def _usual(self, a: tuple[str, str], b: tuple[str, str]) -> dict:
+        """a가 보기에 b는 평소 몇 위 짝인가. 순위 밖이면 null, 평소 짝을 계산하지 못한 종목이면 항목 자체가 없다."""
+        return {"usual_rank": self.usual[a].get(b)} if a in self.usual else {}
 
     def same(self, a: tuple[str, str], b: tuple[str, str]) -> bool:
         return b in self.pairs.get(a, {})
@@ -321,7 +333,7 @@ class Worker:
                     if not fold:
                         break
                     continue                                     # 접을 것만 더 찾는다 (질의와 같은 기초자산)
-                it = item(i, dd) | ({"same_underlying": []} if fold else {})
+                it = item(i, dd) | self._usual(key, kk) | ({"same_underlying": []} if fold else {})
                 res.append(it)
                 kept.append((kk, it))
             return self._when(v) | {"symbol": symbol, "as_of": datetime.fromtimestamp(tq / 1000, timezone.utc).isoformat(),
@@ -376,7 +388,7 @@ class Worker:
                 if len(out["results"]) >= k or n_by[best[j]] >= cap:
                     continue
                 n_by[best[j]] += 1
-                it = self._item(v, kk, dist[j], now) | {"because": used[best[j]][1], "same_underlying": []}
+                it = self._item(v, kk, dist[j], now) | self._usual(used[best[j]], kk) | {"because": used[best[j]][1], "same_underlying": []}
                 out["results"].append(it)
                 kept.append((kk, it))
             return out
@@ -460,6 +472,7 @@ def main() -> None:
     w = Worker()
     w.load_refs()
     w.load_pairs()
+    w.load_usual()
     c = Consumer({"bootstrap.servers": C.KAFKA, "group.id": "market-vector-worker", "enable.auto.commit": False})
     parts = c.list_topics(TOPIC, timeout=10).topics[TOPIC].partitions
     tps = []
