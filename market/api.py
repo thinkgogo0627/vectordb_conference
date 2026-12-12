@@ -4,6 +4,7 @@
     python -m market.api --host 0.0.0.0        # 같은 와이파이의 폰에서. MARKET_API_TOKEN이 있어야 켜진다
 
 - 검색·추천 계산은 vector_worker(8780)가 한다. 여기서는 관심 종목을 DB에서 읽어 넘기고 이름을 붙인다.
+- at: auto(기본. 미국 장이 닫혀 있고 미국 주식이 끼어 있으면 마지막 미국 장 기준) | now | close
 - 이벤트는 Kafka user.events에 넣기만 한다. DB 반영은 session_worker가 한다.
 - 접근 제한: MARKET_API_TOKEN(환경변수 또는 .env)이 있으면 /api/*는 Authorization: Bearer <토큰>이 맞아야 한다.
   토큰이 없으면 이 PC에서 직접 온 요청만 받는다. 터널·프록시를 거친 요청은 거절한다.
@@ -128,17 +129,17 @@ class Api:
                                 LIMIT 20""", {"any": "%" + like, "pre": like, "q": q}).fetchall()
         return {"results": [{"symbol": s, "asset_class": a, "in_universe": u, "name": n} for s, a, u, n in rows]}
 
-    def symbol(self, sym: str, user: str) -> dict:
-        r = self.worker("/symbol", symbol=sym)
+    def symbol(self, sym: str, user: str, at: str) -> dict:
+        r = self.worker("/symbol", symbol=sym, at=at)
         with self.db() as c:
             w = c.execute("SELECT 1 FROM user_watch WHERE user_id = %s AND symbol = %s", (user, sym)).fetchone()
         return r | {"name": self.names.get(sym, ""), "watched": w is not None}
 
-    def similar(self, sym: str, k: int) -> dict:
-        r = self.worker("/similar", symbol=sym, k=k)
+    def similar(self, sym: str, k: int, at: str) -> dict:
+        r = self.worker("/similar", symbol=sym, k=k, at=at)
         return r | {"results": self.named(r.get("results", [])), "same_underlying": self.named(r.get("same_underlying", []))}
 
-    def recommend(self, user: str, k: int, include_seen: bool, after: str) -> dict:
+    def recommend(self, user: str, k: int, include_seen: bool, after: str, at: str) -> dict:
         """after: 방금 보낸 이벤트 id. 그 이벤트가 반영된 뒤의 추천인지 applied로 알려 준다 (반영 지연 측정)."""
         with self.db() as c, c.transaction():
             c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")      # applied와 관심 종목을 같은 시점에서 읽는다
@@ -147,7 +148,7 @@ class Api:
             seen = [] if include_seen else [r[0] for r in c.execute(
                 "SELECT DISTINCT symbol FROM user_event WHERE user_id = %s AND type = 'view' AND recv_ts > %s",
                 (user, int(time.time() * 1000) - SEEN_MS))]
-        r = self.worker("/recommend", symbols=",".join(watch), exclude=",".join(seen), k=k) if watch else \
+        r = self.worker("/recommend", symbols=",".join(watch), exclude=",".join(seen), k=k, at=at) if watch else \
             {"used": [], "unavailable": [], "candidates": 0, "results": []}
         return r | {"applied": applied, "seen": len(set(seen) - set(watch)), "results": self.named(r["results"]),
                     "watch": self.named([{"symbol": s} for s in watch])}
@@ -237,10 +238,15 @@ def make_handler(api: Api, token: str | None, origins: set[str]):
                 except ValueError as e:
                     raise Bad("k는 숫자") from e
 
+            def at():
+                if q.get("at", "auto") not in ("auto", "now", "close"):
+                    raise Bad("at은 auto, now, close 중 하나")
+                return q.get("at", "auto")
+
             routes = {"/api/symbols": lambda: api.symbols(q.get("q", "")),
-                      "/api/symbol": lambda: api.symbol(q.get("symbol", ""), user()),
-                      "/api/similar": lambda: api.similar(q.get("symbol", ""), k()),
-                      "/api/recommend": lambda: api.recommend(user(), k(), q.get("seen") == "1", q.get("after", "")),
+                      "/api/symbol": lambda: api.symbol(q.get("symbol", ""), user(), at()),
+                      "/api/similar": lambda: api.similar(q.get("symbol", ""), k(), at()),
+                      "/api/recommend": lambda: api.recommend(user(), k(), q.get("seen") == "1", q.get("after", ""), at()),
                       "/api/log": lambda: api.log(user())}
             fn = routes.get(u.path)
             return self._run(fn) if fn else self._json(404, {"error": "없는 주소"})

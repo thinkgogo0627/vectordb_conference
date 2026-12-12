@@ -12,6 +12,8 @@
 - 소스(업비트·Alpaca)마다 지금 시각 t = 들어온 가장 늦은 1분봉 + 1분. t가 바뀌고 그 소스의 메시지가 1초 동안
   멈추면(한 분의 봉이 다 들어옴) 그 소스 종목 전부를 다시 계산한다. 지난 분의 정정이 오면 그 종목만 다시 계산한다.
 - 현재 상태 인덱스는 종목당 벡터 1개, 약 2,300개라 Flat(전수조사)으로 둔다. 매분 통째로 바뀌므로 꺼두기를 쓰지 않는다.
+- 미국 장이 닫혀 있을 때를 위해 "마지막 미국 장" 시점(at=close)을 따로 둔다: 마지막 정규장의 끝 60분으로 미국 주식과
+  코인을 둘 다 계산한다. 같은 60분끼리만 비교하고, 지금 코인과 어제 주식을 섞지 않는다.
 - 같은 기초자산(market.pairs: BTC ↔ IBIT, NVDA ↔ NVDL)은 결과에서 접는다. 시작할 때 symbol_pair를 읽는다.
 - 지연: 1분봉마다 (인덱스에 반영된 시각 − 수집기 수신 시각), (반영 − bar_builder 쓰기)를 호스트 시계로 잰다.
 """
@@ -24,6 +26,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
@@ -32,7 +35,7 @@ from confluent_kafka import Consumer, TopicPartition
 from . import config as C
 from . import pairs
 from .cdc import TOPIC
-from .features import DIM, MIN, Ref, state_vector
+from .features import DIM, MIN, WIN_MIN, Ref, state_vector, us_session_ms
 from .store import Store
 
 KEEP_MIN = 80
@@ -68,6 +71,93 @@ class Worker:
         self.keys: list[tuple[str, str]] = []
         self.stats = defaultdict(int)
         self.pairs: dict[tuple[str, str], dict[tuple[str, str], float]] = {}     # 같은 기초자산 후보 (market.pairs)
+
+        self.close: SimpleNamespace | None = None       # 마지막 미국 장 시점. _view와 같은 모양
+        self.was_live: bool | None = None
+
+    # ---------- 시점 (지금 / 마지막 미국 장) ----------
+    def _view(self, at: str) -> SimpleNamespace:
+        """검색할 시점의 인덱스. self.lock을 잡고 부른다."""
+        if at == "close" and self.close is not None:
+            return self.close
+        return SimpleNamespace(at="now", index=self.index, keys=self.keys, mat=self.mat, bars=self.bars,
+                               computed_t=self.computed_t, reasons=self.reasons)
+
+    def us_live(self) -> bool:
+        """지금 시각의 미국 주식 벡터가 있나 (정규장, 개장 60분 뒤부터)."""
+        t = self.computed_t.get("alpaca", 0)
+        return t >= max(self.computed_t.values(), default=0) - OLD_MS and any(k[0] == "alpaca" for k in self.keys)
+
+    def _pick(self, at: str, syms: list[str]) -> str:
+        """auto: 미국 장이 닫혀 있고 미국 주식이 끼어 있으면 마지막 장, 아니면 지금."""
+        if at != "auto":
+            return at
+        return "close" if not self.us_live() and any(("alpaca", s) in self.refs for s in syms) else "now"
+
+    def _when(self, v: SimpleNamespace) -> dict:
+        t = self.close.t if self.close else None
+        return {"at": v.at, "us_live": self.us_live(),
+                "close_at": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat() if t else None}
+
+    @staticmethod
+    def last_us_t(cur) -> int | None:
+        """마지막 미국 정규장의 끝 (ms). 개장 60분이 안 된 날은 건너뛴다.
+        조기 폐장일은 폐장 뒤 봉이 드물게만 있으므로, 봉 수가 그날 중앙값의 절반 이상인 마지막 분으로 정한다."""
+        before = datetime.now(timezone.utc)
+        for _ in range(10):
+            cur.execute("SELECT max(minute_ts) FROM bars_1m WHERE source = 'alpaca' AND symbol = 'SPY' AND minute_ts < %s", (before,))
+            last = cur.fetchone()[0]
+            if last is None:
+                return None
+            o, c = us_session_ms(_ms(last))
+            before = datetime.fromtimestamp(o / 1000, timezone.utc)
+            cur.execute("""SELECT minute_ts, count(*) FROM bars_1m WHERE source = 'alpaca' AND minute_ts >= %s AND minute_ts < %s
+                           GROUP BY 1""", (before, datetime.fromtimestamp(c / 1000, timezone.utc)))
+            n = {_ms(m): k for m, k in cur.fetchall()}
+            if n:
+                t = max(m for m, k in n.items() if k >= np.median(list(n.values())) / 2) + MIN
+                if t - o >= WIN_MIN * MIN:
+                    return t
+        return None
+
+    def build_close(self) -> None:
+        with self.store.conn.cursor() as cur:
+            t = self.last_us_t(cur)
+            bars = defaultdict(dict)
+            if t is not None:
+                cur.execute("""SELECT source, symbol, minute_ts, o, h, l, c, v FROM bars_1m
+                               WHERE minute_ts >= %s AND minute_ts < %s""",
+                            (datetime.fromtimestamp(t / 1000 - WIN_MIN * 60, timezone.utc), datetime.fromtimestamp(t / 1000, timezone.utc)))
+                for s, sym, m, *v in cur.fetchall():
+                    bars[(s, sym)][_ms(m)] = tuple(v)
+        self.store.conn.commit()
+        if t is None:
+            print("[vec] 마지막 미국 장: DB에 미국 데이터가 없다", flush=True)
+            return
+        self.set_close(t, bars)
+        print(f"[vec] 마지막 미국 장 {datetime.fromtimestamp(t / 1000, timezone.utc):%m-%d %H:%M} UTC 기준 인덱스 {len(self.close.keys)}", flush=True)
+
+    def set_close(self, t: int, bars: dict) -> None:
+        index, reasons, now = {}, {}, int(time.time() * 1000)
+        for k, ref in self.refs.items():
+            if not ref.in_universe:
+                continue
+            vec, info = state_vector(bars.get(k, {}), t, ref, self.cls[k])
+            reasons[k] = info["reason"]
+            if vec is not None:
+                index[k] = (vec, t, now, info)
+        mat = np.stack([x[0] for x in index.values()]) if index else np.zeros((0, DIM), np.float32)
+        v = SimpleNamespace(at="close", t=t, index=index, keys=list(index), mat=mat, bars=bars,
+                            computed_t={"upbit": t, "alpaca": t}, reasons=reasons)
+        with self.lock:
+            self.close = v
+
+    def watch_close(self) -> None:
+        """시작할 때 장이 닫혀 있거나, 열려 있다가 닫히면 마지막 장 시점을 다시 만든다."""
+        live = self.us_live()
+        if not live and self.was_live is not False:
+            self.build_close()
+        self.was_live = live
 
     # ---------- 준비 ----------
     def load_pairs(self) -> None:
@@ -177,45 +267,47 @@ class Worker:
                   + (f" | 수집기 수신→검색 가능 p50 {np.percentile(l, 50) / 1000:.2f}s p95 {np.percentile(l, 95) / 1000:.2f}s"
                      if l is not None else ""), flush=True)
 
-    def _item(self, kk: tuple[str, str], dist: float, now: int) -> dict:
-        _, t, built, info = self.index[kk]
+    def _item(self, v: SimpleNamespace, kk: tuple[str, str], dist: float, now: int) -> dict:
+        _, t, built, info = v.index[kk]
         return {"symbol": kk[1], "asset_class": self.cls[kk], "distance": round(float(dist), 4),
                 "ret60": round(info["close"] / info["c0"] - 1, 6),              # 창 60분 동안의 등락
                 "as_of": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat(),
                 "indexed_s_ago": round((now - built) / 1000, 1)}
 
     # ---------- 검색 (기능 1) ----------
-    def similar(self, symbol: str, k: int, scope: str, include_stale: bool, fold: bool = True) -> dict:
+    def similar(self, symbol: str, k: int, scope: str, include_stale: bool, fold: bool = True,
+                at: str = "now") -> dict:
         """가까운 순 top-k. fold면 같은 기초자산을 접는다:
         - 질의와 같은 기초자산(BTC → IBIT)은 결과에서 빼고 same_underlying에 따로 둔다.
         - 결과끼리 같은 기초자산이면(IBIT, FBTC) 먼저 나온 것 하나만 남기고 나머지는 그 항목의 same_underlying에 넣는다."""
         with self.lock:
-            key = next((kk for kk in self.keys if kk[1] == symbol), None)
+            v = self._view(self._pick(at, [symbol]))
+            key = next((kk for kk in v.keys if kk[1] == symbol), None)
             if key is None:
                 src = next((kk for kk in self.refs if kk[1] == symbol), None)
-                return {"symbol": symbol, "error": "벡터 없음",
-                        "reason": self.reasons.get(src, "unknown_symbol" if src is None else "no_data")}
-            q, tq, built_q, info_q = self.index[key]
-            fresh_t = dict(self.computed_t)
-            mask = np.ones(len(self.keys), bool)
-            for i, kk in enumerate(self.keys):
-                vec_t = self.index[kk][1]
+                return self._when(v) | {"symbol": symbol, "error": "벡터 없음",
+                        "reason": v.reasons.get(src, "unknown_symbol" if src is None else "no_data")}
+            q, tq, built_q, info_q = v.index[key]
+            fresh_t = dict(v.computed_t)
+            mask = np.ones(len(v.keys), bool)
+            for i, kk in enumerate(v.keys):
+                vec_t = v.index[kk][1]
                 if kk == key or (scope != "all" and self.cls[kk] != scope):
                     mask[i] = False
                 elif not include_stale and vec_t < fresh_t.get(kk[0], vec_t):
                     mask[i] = False
             idx = np.flatnonzero(mask)
-            d = np.linalg.norm(self.mat[idx] - q, axis=1)
+            d = np.linalg.norm(v.mat[idx] - q, axis=1)
             o = np.argsort(d)
             now = int(time.time() * 1000)
 
             def item(i, dd):
-                return self._item(self.keys[i], dd, now)
+                return self._item(v, v.keys[i], dd, now)
 
             res, same_q, kept = [], [], []                       # kept: (key, 결과 항목)
             for j in o:
                 i, dd = idx[j], d[j]
-                kk = self.keys[i]
+                kk = v.keys[i]
                 if fold and self.same(key, kk):
                     c = self.pairs[key][kk]
                     same_q.append(item(i, dd) | {"corr": None if c is None else round(c, 3)})
@@ -232,41 +324,43 @@ class Worker:
                 it = item(i, dd) | ({"same_underlying": []} if fold else {})
                 res.append(it)
                 kept.append((kk, it))
-            return {"symbol": symbol, "as_of": datetime.fromtimestamp(tq / 1000, timezone.utc).isoformat(),
+            return self._when(v) | {"symbol": symbol, "as_of": datetime.fromtimestamp(tq / 1000, timezone.utc).isoformat(),
                     "indexed_s_ago": round((now - built_q) / 1000, 1), "candidates": int(len(idx)),
                     "same_underlying": same_q, "results": res}
 
     # ---------- 추천 (기능 3 (a)) ----------
-    def recommend(self, symbols: list[str], exclude: set[str], k: int, scope: str = "all") -> dict:
+    def recommend(self, symbols: list[str], exclude: set[str], k: int, scope: str = "all",
+                  at: str = "now") -> dict:
         """관심 종목 중 하나와 가장 가까운 순 top-k. because = 그 관심 종목.
         - 관심 종목, 그와 같은 기초자산, exclude(이미 본 종목)는 뺀다. 결과끼리 같은 기초자산이면 접는다 (기능 1과 같다).
         - 한 관심 종목이 결과를 다 차지하지 않게, 관심 종목마다 ceil(k / 관심 종목 수) + 1개까지만 넣는다.
         - 지금 벡터가 없는 관심 종목(장 마감, 거래 부족)은 unavailable에 이유와 함께 돌려준다."""
         with self.lock:
-            newest = max(self.computed_t.values(), default=0)
+            v = self._view(self._pick(at, symbols))
+            newest = max(v.computed_t.values(), default=0)
 
             def is_now(kk):
-                t = self.index[kk][1]
-                return t >= self.computed_t.get(kk[0], t) and t >= newest - OLD_MS
+                t = v.index[kk][1]
+                return t >= v.computed_t.get(kk[0], t) and t >= newest - OLD_MS
 
             ref_of = {kk[1]: kk for kk in self.refs}
             watch = [ref_of[s] for s in dict.fromkeys(symbols) if s in ref_of]
-            used = [kk for kk in watch if kk in self.index and is_now(kk)]
-            unavailable = [{"symbol": kk[1], "reason": "old" if kk in self.index else self._reason(kk)}
+            used = [kk for kk in watch if kk in v.index and is_now(kk)]
+            unavailable = [{"symbol": kk[1], "reason": "old" if kk in v.index else self._reason(v, kk)}
                            for kk in watch if kk not in used]
             unavailable += [{"symbol": s, "reason": "unknown_symbol"} for s in dict.fromkeys(symbols) if s not in ref_of]
-            out = {"used": [kk[1] for kk in used], "unavailable": unavailable, "candidates": 0, "results": []}
+            out = self._when(v) | {"used": [kk[1] for kk in used], "unavailable": unavailable, "candidates": 0, "results": []}
             if not used:
                 return out
             wset = set(watch)
-            idx = [i for i, kk in enumerate(self.keys)
+            idx = [i for i, kk in enumerate(v.keys)
                    if kk not in wset and kk[1] not in exclude and (scope == "all" or self.cls[kk] == scope)
                    and is_now(kk) and not any(self.same(w, kk) for w in watch)]
             out["candidates"] = len(idx)
             if not idx:
                 return out
-            Q = np.stack([self.index[kk][0] for kk in used])
-            D = np.linalg.norm(self.mat[idx][:, None, :] - Q[None, :, :], axis=2)      # (후보, 관심 종목)
+            Q = np.stack([v.index[kk][0] for kk in used])
+            D = np.linalg.norm(v.mat[idx][:, None, :] - Q[None, :, :], axis=2)      # (후보, 관심 종목)
             best = D.argmin(axis=1)
             dist = D.min(axis=1)
             cap = -(-k // len(used)) + 1
@@ -274,7 +368,7 @@ class Worker:
             now = int(time.time() * 1000)
             kept = []
             for j in np.argsort(dist):
-                kk = self.keys[idx[j]]
+                kk = v.keys[idx[j]]
                 host = next((x for x in kept if self.same(x[0], kk)), None)
                 if host is not None:
                     host[1]["same_underlying"].append(kk[1])
@@ -282,25 +376,26 @@ class Worker:
                 if len(out["results"]) >= k or n_by[best[j]] >= cap:
                     continue
                 n_by[best[j]] += 1
-                it = self._item(kk, dist[j], now) | {"because": used[best[j]][1], "same_underlying": []}
+                it = self._item(v, kk, dist[j], now) | {"because": used[best[j]][1], "same_underlying": []}
                 out["results"].append(it)
                 kept.append((kk, it))
             return out
 
-    def _reason(self, kk: tuple[str, str]) -> str:
-        return self.reasons.get(kk, "no_data") if self.refs[kk].in_universe else "not_in_universe"
+    def _reason(self, v: SimpleNamespace, kk: tuple[str, str]) -> str:
+        return v.reasons.get(kk, "no_data") if self.refs[kk].in_universe else "not_in_universe"
 
-    def symbol(self, symbol: str) -> dict:
+    def symbol(self, symbol: str, at: str = "now") -> dict:
         """한 종목의 최근 60분: 1분봉 종가, 등락, 벡터 상태."""
         with self.lock:
+            v = self._view(self._pick(at, [symbol]))
             kk = next((x for x in self.refs if x[1] == symbol), None)
             if kk is None:
                 return {"symbol": symbol, "error": "모르는 종목", "reason": "unknown_symbol"}
-            bars = self.bars.get(kk, {})
+            bars = v.bars.get(kk, {})
             end = max(bars, default=0)
             pts = [[m, bars[m][3]] for m in sorted(bars) if m > end - 60 * MIN]
-            return {"symbol": symbol, "asset_class": self.cls[kk], "points": pts,
-                    "reason": "ok" if kk in self.index else self._reason(kk),
+            return self._when(v) | {"symbol": symbol, "asset_class": self.cls[kk], "points": pts,
+                    "reason": "ok" if kk in v.index else self._reason(v, kk),
                     "price": pts[-1][1] if pts else None,
                     "ret60": round(pts[-1][1] / bars[pts[0][0]][0] - 1, 6) if pts else None,
                     "as_of": datetime.fromtimestamp((end + MIN) / 1000, timezone.utc).isoformat() if pts else None}
@@ -316,7 +411,9 @@ class Worker:
             reasons = defaultdict(int)
             for k, r in self.reasons.items():
                 reasons[r] += 1
-        return {"t": {s: datetime.fromtimestamp(t / 1000, timezone.utc).isoformat() for s, t in self.computed_t.items()},
+            when = self._when(self._view("now"))
+        return {"us_live": when["us_live"], "close_at": when["close_at"],
+                "t": {s: datetime.fromtimestamp(t / 1000, timezone.utc).isoformat() for s, t in self.computed_t.items()},
                 "index": dict(by), "reasons": dict(reasons), "stats": dict(self.stats),
                 "collector_recv_to_searchable": {s: pct(d) for s, d in self.lat.items()},
                 "bar_written_to_searchable": {s: pct(d) for s, d in self.lat_built.items()},
@@ -331,14 +428,15 @@ def serve(w: Worker, port: int) -> None:
         def do_GET(self):
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            at = q.get("at", "now")
             if u.path == "/similar":
                 body = w.similar(q.get("symbol", ""), int(q.get("k", 10)), q.get("scope", "all"), q.get("stale") == "1",
-                                 fold=q.get("fold", "1") != "0")
+                                 fold=q.get("fold", "1") != "0", at=at)
             elif u.path == "/recommend":
                 body = w.recommend([x for x in q.get("symbols", "").split(",") if x],
-                                   {x for x in q.get("exclude", "").split(",") if x}, int(q.get("k", 10)), q.get("scope", "all"))
+                                   {x for x in q.get("exclude", "").split(",") if x}, int(q.get("k", 10)), q.get("scope", "all"), at)
             elif u.path == "/symbol":
-                body = w.symbol(q.get("symbol", ""))
+                body = w.symbol(q.get("symbol", ""), at)
             elif u.path == "/status":
                 body = w.status()
             else:
@@ -369,6 +467,7 @@ def main() -> None:
         lo, hi = c.get_watermark_offsets(TopicPartition(TOPIC, p), timeout=10)
         tps.append(TopicPartition(TOPIC, p, hi))
     w.bootstrap()
+    w.watch_close()
     c.assign(tps)
     serve(w, a.port)
     print(f"[vec] http://localhost:{a.port}/similar?symbol=KRW-BTC", flush=True)
@@ -383,6 +482,7 @@ def main() -> None:
                     with w.lock:
                         w.on_change(v["after"])
             w.tick()
+            w.watch_close()
     except KeyboardInterrupt:
         pass
     finally:

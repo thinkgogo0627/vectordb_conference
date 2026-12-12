@@ -20,7 +20,7 @@ input { width:100%; min-height:44px; padding:10px 12px; font:inherit; color:inhe
 input[type=checkbox] { width:20px; min-height:20px; margin:0; accent-color:var(--acc); }
 label { display:block; } label.row2 { display:flex; gap:8px; align-items:center; min-height:44px; }
 button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:8px 14px; cursor:pointer; white-space:nowrap; }
-button.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+button.on { background:#256abf; border-color:#256abf; color:#fff; }
 :focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
 li + li { border-top:1px solid var(--line); }
@@ -34,6 +34,7 @@ svg { display:block; width:100%; height:150px; touch-action:pan-y; }
 .chips { display:flex; flex-wrap:wrap; gap:8px; }
 .chips a { display:inline-flex; align-items:center; min-height:40px; padding:4px 14px; border:1px solid var(--line); border-radius:20px; background:var(--card); color:inherit; text-decoration:none; }
 .chips a.off { color:var(--mut); border-style:dashed; }
+.seg { display:flex; gap:8px; margin:12px 0; } .seg button { flex:1; }
 summary { margin-top:24px; min-height:44px; cursor:pointer; }
 nav { position:fixed; inset:auto 0 0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
 nav a { flex:1; text-align:center; padding:16px 0; color:var(--mut); text-decoration:none; }
@@ -82,8 +83,13 @@ const price = (x, ac) => x == null ? "-"
 const hm = t => new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
 const err = e => `<p class="err" role="alert">${esc(e.message)}</p>`;
 const link = (s, f) => `href="#/s/${encodeURIComponent(s)}" data-from="${f}"`;
-const row = (x, f) => `<li><a ${link(x.symbol, f)}><b>${esc(x.symbol)} <span class="nm">${esc(x.name)}</span></b>${pct(x.ret60)}
-  <span class="mut why num">${x.because ? `<b>${esc(x.because)}</b>와 최근 60분 움직임이 비슷함 · ` : ""}거리 ${x.distance.toFixed(2)} · ${hm(x.as_of)} 시세${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
+// 미국 장이 닫혀 있을 때만: 지금(코인만) ↔ 마지막 미국 장
+const day = t => new Date(t).toLocaleString("ko-KR", { month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+const seg = r => r.us_live || !r.close_at ? "" : `<div class="seg" role="group" aria-label="비교 시점">${[["now", "지금 (코인만)"], ["close", "마지막 미국 장"]].map(([v, t]) =>
+  `<button data-at="${v}" class="${r.at === v ? "on" : ""}" aria-pressed="${r.at === v}">${t}</button>`).join("")}</div>`;
+const closeNote = r => r.at === "close" ? `<p class="mut num">지금 시세가 아닙니다. 미국 장이 닫혀 있어 마지막 장의 끝 60분(${day(r.close_at)}까지)으로 비교했습니다.</p>` : "";
+const row = (x, f, at) => `<li><a ${link(x.symbol, f)}><b>${esc(x.symbol)} <span class="nm">${esc(x.name)}</span></b>${pct(x.ret60)}
+  <span class="mut why num">${x.because ? `<b>${esc(x.because)}</b>와 ${at === "close" ? "그때" : "최근"} 60분 움직임이 비슷${at === "close" ? "했음" : "함"} · ` : ""}거리 ${x.distance.toFixed(2)}${at === "close" ? "" : ` · ${hm(x.as_of)} 시세`}${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
 
 function chart(el, pts, ac) {
   const W = 360, H = 150, P = 8, B = 14, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
@@ -134,36 +140,41 @@ async function detail(sym, me) {
   const surface = from;
   from = "detail";                                    // 새로고침·뒤로 가기로 다시 열면 "종목 화면"으로 남는다
   app.innerHTML = `<p class="mut">불러오는 중…</p>`;
-  let first = true;
+  let first = true, at = "auto";
   const load = async () => {
     let s;
-    try { s = await get("/api/symbol", { symbol: sym, user: cfg().user }); } catch (e) {
+    try { s = await get("/api/symbol", { symbol: sym, user: cfg().user, at }); } catch (e) {
       if (me === seq) (first ? app : $("#note")).innerHTML = err(e);
       return;
     }
     if (me !== seq) return;
+    if (s.us_live && at !== "auto") { at = "auto"; return load(); }      // 보는 동안 장이 열렸다
     if (s.error) { app.innerHTML = `<p class="err">${esc(s.error)}: ${esc(sym)}</p>`; return; }
     if (first) {
       first = false;
       app.innerHTML = `<div class="head"><div><h1>${esc(sym)}</h1><span class="mut">${esc(s.name)}</span></div><button id="w"></button></div>
         <p class="price num" id="pr"></p><p class="mut num" id="asof" style="margin-top:0"></p><div id="ch"></div><div id="note" aria-live="polite"></div>
-        <h2>지금 비슷하게 움직이는 종목</h2><div id="sim"><p class="mut">찾는 중…</p></div>`;
+        <h2 id="h"></h2><div id="seg"></div><div id="sim"><p class="mut">찾는 중…</p></div>`;
       star(s.watched);
       $("#w").onclick = () => toggle(sym, me);
-      send("view", sym, surface).catch(e => { if (me === seq) $("#note").innerHTML = err(new Error("조회 기록을 남기지 못했습니다. " + e.message)); });
+      $("#seg").onclick = e => { const b = e.target.closest("[data-at]"); if (b) { at = b.dataset.at; load(); } };
+      send("view", sym, surface, { at: s.at }).catch(e => { if (me === seq) $("#note").innerHTML = err(new Error("조회 기록을 남기지 못했습니다. " + e.message)); });
     }
     $("#pr").innerHTML = `${price(s.price, s.asset_class)} ${pct(s.ret60)}`;
-    $("#asof").textContent = s.as_of ? `${hm(s.as_of)} 시세 기준, 최근 60분 등락` : "최근 시세가 없습니다.";
+    const last = s.at === "close";
+    $("#asof").textContent = !s.as_of ? "최근 시세가 없습니다." : last ? `마지막 미국 장 ${day(s.as_of)} 시세, 그 전 60분 등락` : `${hm(s.as_of)} 시세 기준, 최근 60분 등락`;
+    $("#h").textContent = last ? "마지막 미국 장에서 비슷하게 움직인 종목" : "지금 비슷하게 움직이는 종목";
+    $("#seg").innerHTML = (s.asset_class === "crypto" ? seg(s) : "") + closeNote(s);
     if (s.points.length > 1) chart($("#ch"), s.points, s.asset_class);
     const no = reason => `<p class="mut">지금은 비교할 수 없습니다. ${esc(WHY[reason] || reason)}.</p>`;
     if (s.reason !== "ok") { $("#sim").innerHTML = no(s.reason); return; }
     try {
-      const r = await get("/api/similar", { symbol: sym, k: 10 });
+      const r = await get("/api/similar", { symbol: sym, k: 10, at: s.at });
       if (me !== seq) return;
       $("#sim").innerHTML = r.error ? no(r.reason)
-        : `<p class="mut num">${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · ${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 비슷합니다.</p>
+        : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 비슷합니다.</p>
           ${r.same_underlying.length ? `<p class="mut">같은 기초자산이라 뺌: ${r.same_underlying.map(x => esc(x.symbol)).join(", ")}</p>` : ""}
-          <ul>${r.results.map(x => row(x, "similar")).join("")}</ul>`;
+          <ul>${r.results.map(x => row(x, "similar", r.at)).join("")}</ul>`;
     } catch (e) { if (me === seq) $("#sim").innerHTML = err(e); }
   };
   await load();
@@ -200,21 +211,24 @@ async function toggle(sym, me) {
 // ---------- 추천 (기능 3) ----------
 async function rec(me) {
   app.innerHTML = `<h1>관심 종목 기반 추천</h1><div id="out"><p class="mut">불러오는 중…</p></div>`;
+  let at = "auto";
   const load = async () => {
     const seen = store.get("seen", "0");
     try {
-      const r = await get("/api/recommend", { user: cfg().user, k: 10, seen });
+      const r = await get("/api/recommend", { user: cfg().user, k: 10, seen, at });
       if (me !== seq) return;
+      if (r.us_live && at !== "auto") { at = "auto"; return load(); }
       if (!r.watch.length) {
         $("#out").innerHTML = `<p>아직 관심 종목이 없습니다. 종목 화면에서 <b>☆ 관심</b>을 누르면 여기에 추천이 나옵니다.</p><p><a href="#/">종목 찾기</a></p>`;
         return;
       }
       const no = Object.fromEntries(r.unavailable.map(x => [x.symbol, WHY[x.reason] || x.reason]));
       $("#out").innerHTML = `<div class="chips">${r.watch.map(x => `<a class="${no[x.symbol] ? "off" : ""}" ${link(x.symbol, "watchlist")}>${esc(x.symbol)}</a>`).join("")}</div>
-        ${r.unavailable.map(x => `<p class="mut">${esc(x.symbol)}: 지금은 추천에 쓰지 못합니다. ${esc(no[x.symbol])}.</p>`).join("")}
-        <h2>지금 같이 움직이는 다른 종목</h2>
+        ${r.unavailable.map(x => `<p class="mut">${esc(x.symbol)}: 추천에 쓰지 못했습니다. ${esc(no[x.symbol])}.</p>`).join("")}
+        <h2>${r.at === "close" ? "마지막 미국 장에서 같이 움직인 다른 종목" : "지금 같이 움직이는 다른 종목"}</h2>${seg(r)}${closeNote(r)}
         <label class="row2"><input id="seen" type="checkbox" ${seen === "1" ? "checked" : ""}><span>이미 본 종목도 보기${seen === "0" && r.seen ? ` <span class="mut">(24시간 안에 본 ${r.seen}개 뺌)</span>` : ""}</span></label>
-        ${r.results.length ? `<ul>${r.results.map(x => row(x, "recommend")).join("")}</ul>` : `<p class="mut">지금 추천할 종목이 없습니다.</p>`}`;
+        ${r.results.length ? `<ul>${r.results.map(x => row(x, "recommend", r.at)).join("")}</ul>` : `<p class="mut">추천할 종목이 없습니다.</p>`}`;
+      document.querySelectorAll("#out [data-at]").forEach(b => b.onclick = () => { at = b.dataset.at; load(); });
       $("#seen").onchange = e => { store.set("seen", e.target.checked ? "1" : "0"); load(); };
     } catch (e) { if (me === seq) $("#out").innerHTML = err(e); }
   };

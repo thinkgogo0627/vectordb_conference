@@ -106,6 +106,8 @@ python -m market.session_worker
 python -m market.api                  # http://localhost:8790  (수집기, bar_builder, vector_worker가 켜져 있어야 한다)
 ```
 
+- 시점(`at`): 미국 장이 닫혀 있고 미국 주식이 끼어 있으면 마지막 정규장의 끝 60분(`close`)으로, 아니면 지금(`now`)으로 비교한다.
+  명령으로는 `python -m market.similar NVDA --close`.
 - 이벤트 종류: `view`(종목을 열었다), `watch_add`, `watch_remove`, `rec_reflected`(관심 종목을 바꾼 뒤 추천에 반영되기까지 화면이 잰 시간, `meta.ms`).
 - `surface`는 어디서 눌렀는지(검색, 비슷한 종목, 추천 …), `origin`은 사람(`human`)인지 가상 사용자(`sim`)인지다.
 - 로컬에서는 `alpaca_collector`를 켜지 않는다. 키 하나에 연결이 1개라 서버 수집이 끊긴다.
