@@ -226,7 +226,13 @@ def upbit_gap(hours: float, store: Store) -> None:
     for mk in syms:
         rows_all, to = [], datetime.fromtimestamp(end_ms / 1000, timezone.utc)
         while True:
-            rows = _upbit_get("/v1/candles/minutes/1", {"market": mk, "count": 200, "to": to.strftime("%Y-%m-%dT%H:%M:%SZ")})
+            try:
+                rows = _upbit_get("/v1/candles/minutes/1", {"market": mk, "count": 200, "to": to.strftime("%Y-%m-%dT%H:%M:%SZ")})
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+                print(f"[backfill upbit-gap] {mk}: 업비트에 없는 종목 (상장 폐지). 건너뛴다", flush=True)
+                break
             time.sleep(0.11)
             if not rows:
                 break
