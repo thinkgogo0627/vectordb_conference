@@ -5,6 +5,7 @@
     curl "localhost:8780/similar?symbol=KRW-BTC&k=10&scope=all"
     curl "localhost:8780/recommend?symbols=NVDA,KRW-BTC&exclude=AMD&k=10"
     curl "localhost:8780/symbol?symbol=KRW-BTC"
+    curl "localhost:8780/moves"
     curl "localhost:8780/status"
 
 - 시작: Kafka 끝 오프셋을 먼저 잡고 → DB에서 최근 80분 1분봉을 읽은 뒤 → 잡아 둔 오프셋부터 CDC를 소비한다.
@@ -412,6 +413,18 @@ class Worker:
                     "ret60": round(pts[-1][1] / bars[pts[0][0]][0] - 1, 6) if pts else None,
                     "as_of": datetime.fromtimestamp((end + MIN) / 1000, timezone.utc).isoformat() if pts else None}
 
+    def moves(self) -> dict:
+        """비교할 수 있는 종목의 60분 등락. 코인은 지금, 미국 주식은 장이 닫혀 있으면 마지막 장."""
+        with self.lock:
+            now, out = self._view("now"), {}
+            us = now if self.us_live() else self.close
+            for src, v in (("upbit", now), ("alpaca", us)):
+                for kk in v.keys if v else []:
+                    _, t, _, info = v.index[kk]
+                    if kk[0] == src and t >= v.computed_t.get(src, t):
+                        out[kk[1]] = round(info["close"] / info["c0"] - 1, 6)
+            return self._when(now) | {"items": out}
+
     def status(self) -> dict:
         def pct(dq):
             return {"p50_s": round(float(np.percentile(dq, 50)) / 1000, 3), "p95_s": round(float(np.percentile(dq, 95)) / 1000, 3),
@@ -449,6 +462,8 @@ def serve(w: Worker, port: int) -> None:
                                    {x for x in q.get("exclude", "").split(",") if x}, int(q.get("k", 10)), q.get("scope", "all"), at)
             elif u.path == "/symbol":
                 body = w.symbol(q.get("symbol", ""), at)
+            elif u.path == "/moves":
+                body = w.moves()
             elif u.path == "/status":
                 body = w.status()
             else:

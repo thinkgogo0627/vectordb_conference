@@ -108,6 +108,8 @@ python -m market.api                  # http://localhost:8790  (수집기, bar_b
 
 - 시점(`at`): 미국 장이 닫혀 있고 미국 주식이 끼어 있으면 마지막 정규장의 끝 60분(`close`)으로, 아니면 지금(`now`)으로 비교한다.
   명령으로는 `python -m market.similar NVDA --close`.
+- 첫 화면의 대표 종목·분야와 미국 주식 한글 이름: `market/featured.json`(사람이 고르고 고친다). 고친 뒤 `market.api`를 재시작한다.
+  '크게 움직인 미국 주식'은 이 목록의 종목에서만 고른다.
 - 평소 짝 표시: `pairs build`가 최근 20거래일 상관 상위 50개를 `symbol_usual`에 저장한다. 검색·추천 결과의 `usual_rank`가 순위면
   "평소에도 유사", null이면 "이번 1시간만 유사"이다. 다시 만든 뒤에는 벡터 워커를 재시작한다.
 - 테마 ETF와의 차이 평가: `python -m market.eval_theme` (약 15분). 결과는 `docs/results/market_theme/result.json`, 해석은 worklog 2026-12-12.

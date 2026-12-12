@@ -73,6 +73,18 @@ curl -s "http://127.0.0.1:8790/api/symbols?q=NVDA"
 - API는 서버 안(127.0.0.1:8790)에서만 듣는다. 보안 그룹은 그대로 둔다.
 - 밖으로 열기 전에 `.env`에 `MARKET_API_TOKEN`(긴 무작위 값)과 `MARKET_API_ORIGINS`(화면 주소)를 넣고 `market@api`를 재시작한다.
   토큰이 없으면 터널을 거친 요청은 모두 거절된다.
+- 토큰이 있으면 **주소를 아는 사람은 누구나** 첫 화면에서 이름을 적고 들어온다. 사용자마다 ID(`u_...`)가 따로 생겨 기록이 섞이지 않는다.
+  주인 토큰은 나눠 주지 않는다. 이것을 바꾸면 들어와 있던 사용자가 모두 끊긴다.
+- 임시 주소로 열기 (다시 켜면 주소가 바뀌고, 브라우저에 저장된 사용자도 새로 시작한다):
+```bash
+sudo systemd-run --unit=market-tunnel --collect cloudflared tunnel --url http://127.0.0.1:8790
+sudo journalctl -u market-tunnel --no-pager | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
+sudo systemctl stop market-tunnel                              # 끄기
+```
+- 사용자별 기록 수:
+```bash
+docker compose -f deploy/docker-compose.server.yml exec postgres psql -U exp -d exp -c "SELECT a.name, a.user_id, count(e.*) AS events, count(*) FILTER (WHERE e.type='view') AS views, count(*) FILTER (WHERE e.type='watch_add') AS adds, count(DISTINCT e.symbol) AS symbols FROM app_user a LEFT JOIN user_event e USING (user_id) GROUP BY 1, 2 ORDER BY 3 DESC"
+```
 
 ## 운영
 - 상태: `systemctl status 'market@*'`, `docker compose -f deploy/docker-compose.server.yml ps`

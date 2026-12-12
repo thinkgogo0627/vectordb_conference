@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS user_event (
     user_id    TEXT   NOT NULL,
     type       TEXT   NOT NULL,                    -- watch_add | watch_remove | view | rec_reflected
     symbol     TEXT   NOT NULL,
-    surface    TEXT   NOT NULL,                    -- 어디서 눌렀나: search | similar | recommend | watchlist | detail
+    surface    TEXT   NOT NULL,                    -- 어디서 눌렀나: home | search | similar | recommend | watchlist | detail
     origin     TEXT   NOT NULL,                    -- human | sim (가상 사용자)
     meta       JSONB  NOT NULL DEFAULT '{}',
     recv_ts    BIGINT NOT NULL,                    -- API가 받은 시각 (ms)
@@ -99,4 +99,11 @@ CREATE TABLE IF NOT EXISTS user_watch (
     symbol   TEXT   NOT NULL,
     added_ts BIGINT NOT NULL,
     PRIMARY KEY (user_id, symbol)
+);
+
+-- 앱 사용자. 첫 화면에서 이름을 적으면 market.api가 만든다. user_event·user_watch의 user_id와 같다 (주인의 me는 여기 없다)
+CREATE TABLE IF NOT EXISTS app_user (
+    user_id    TEXT   PRIMARY KEY,               -- u_<무작위 12자>
+    name       TEXT   NOT NULL,                  -- 본인이 적은 이름. 겹칠 수 있다
+    created_ts BIGINT NOT NULL
 );

@@ -1,12 +1,18 @@
 """기능 3: 추천 계산(DB 없이), 이벤트 검사, 접근 제한, 세션 처리기 재처리 안전성(로컬 Postgres가 있을 때만)."""
 import json
+import threading
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
+from http.server import ThreadingHTTPServer
+from types import SimpleNamespace
 
 import numpy as np
 import psycopg
 import pytest
 
-from market.api import Bad, allowed, check_event
+from market.api import (FEATURED, USER_PER_MIN, Api, Bad, Limit, caller, check_event, ko_matches, make_handler, tidy,
+                        user_token)
 from market.features import MIN, Ref
 from market.session_worker import apply, parse
 from market.store import Store
@@ -95,11 +101,114 @@ def test_check_event_rejects_bad_input():
 
 
 def test_access_without_token_is_local_only_and_never_through_proxy():
-    assert allowed(None, {}, "127.0.0.1")
-    assert not allowed(None, {}, "192.168.0.5")
-    assert not allowed(None, {"Cf-Connecting-Ip": "1.2.3.4"}, "127.0.0.1")        # 터널은 127.0.0.1에서 온다
-    assert allowed("t", {"Authorization": "Bearer t"}, "1.2.3.4")
-    assert not allowed("t", {}, "127.0.0.1") and not allowed("t", {"Authorization": "Bearer x"}, "127.0.0.1")
+    bearer = lambda t: {"Authorization": "Bearer " + t}
+    assert caller(None, {}, "127.0.0.1") == ""
+    assert caller(None, {}, "192.168.0.5") is None
+    assert caller(None, {"Cf-Connecting-Ip": "1.2.3.4"}, "127.0.0.1") is None      # 터널은 127.0.0.1에서 온다
+    assert caller(None, bearer(user_token(None, "u_1")), "127.0.0.1") == "u_1"
+    assert caller(None, bearer(user_token(None, "u_1")) | {"Cf-Connecting-Ip": "1.2.3.4"}, "127.0.0.1") is None
+    assert caller("t", bearer("t"), "1.2.3.4") == ""
+    assert caller("t", {}, "127.0.0.1") is None and caller("t", bearer("x"), "127.0.0.1") is None
+
+
+def test_user_token_is_bound_to_one_user():
+    bearer = lambda t: {"Authorization": "Bearer " + t}
+    t1 = user_token("t", "u_1")
+    assert caller("t", bearer(t1), "1.2.3.4") == "u_1"
+    assert caller("t", bearer(t1.replace("u_1", "u_2")), "1.2.3.4") is None        # ID만 바꾸면 서명이 맞지 않는다
+    assert caller("t", bearer("u_1"), "1.2.3.4") is None and caller("t", bearer("u_1."), "1.2.3.4") is None
+    assert caller("t2", bearer(t1), "1.2.3.4") is None                              # 주인 토큰을 바꾸면 모두 무효
+    assert caller("t", bearer(user_token(None, "u_1")), "1.2.3.4") is None          # 주인 토큰이 없을 때의 열쇠는 통하지 않는다
+
+
+def test_user_cannot_read_or_write_as_someone_else():
+    class FakeApi:
+        load_names = staticmethod(lambda: None)
+        join = staticmethod(lambda body: {"user": "u_1", "name": body["name"]})
+        log = staticmethod(lambda user: {"user": user})
+        event = staticmethod(lambda body: body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(FakeApi(), "t", set()))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def call(tok, path, body=None):
+        r = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}{path}", data=body and json.dumps(body).encode(),
+                                   headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
+        return json.load(urllib.request.urlopen(r, timeout=5))
+
+    try:
+        tok = call("", "/api/join", {"name": "민수"})["token"]
+        assert call(tok, "/api/log?user=me") == {"user": "u_1"} and call("t", "/api/log?user=me") == {"user": "me"}
+        assert call(tok, "/api/events", {"user": "me", "origin": "sim"}) == {"user": "u_1", "origin": "human"}
+        with pytest.raises(urllib.error.HTTPError, match="401"):
+            call("", "/api/log?user=u_1")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_join_rejects_bad_names():
+    for bad in ({}, [], {"name": 1}, {"name": "  "}, {"name": "가" * 21}, {"name": "a\nb"}):
+        with pytest.raises(Bad):
+            Api.join(object(), bad)                                                  # DB에 닿기 전에 거절한다
+
+
+def test_korean_names_and_aliases():
+    ko = {"NVDA": "엔비디아", "GOOGL": "알파벳(구글)", "AMGN": "암젠", "ARM": "암(ARM)", "IBIT": "비트코인 ETF"}
+    assert ko_matches(ko, "엔비디아") == (["NVDA"], ["NVDA"])
+    assert ko_matches(ko, "구글") == (["GOOGL"], ["GOOGL"])
+    assert ko_matches(ko, "암") == (["ARM"], ["AMGN", "ARM"])                       # 정확히 맞는 것을 따로
+    assert ko_matches(ko, "비트 코인etf") == (["IBIT"], ["IBIT"]) and ko_matches(ko, " ") == ([], [])
+    assert tidy("NIO Inc. American depositary shares, each representing one") == "NIO Inc." and tidy("Nike, Inc.") == "Nike, Inc."
+
+
+def test_featured_list_is_consistent():
+    f = json.loads(FEATURED.read_text(encoding="utf-8"))
+    syms = [s for g in f["groups"] for s in g["items"]]
+    assert len(syms) == len(set(syms)) and set(f["popular"]) <= set(syms)            # 한 종목은 한 분야에만
+    assert all(n or s.startswith("KRW-") for g in f["groups"] for s, n in g["items"].items())
+
+
+def test_home_shows_only_comparable_symbols_and_known_movers():
+    class A(Api):
+        def __init__(self):
+            self.featured = {"popular": ["NVDA", "TM"], "groups": [
+                {"name": "반도체", "items": {"NVDA": "엔비디아", "AMD": "AMD"}}, {"name": "자동차", "items": {"TM": "토요타"}},
+                {"name": "ETF", "items": {"SOXL": "반도체 3배 ETF"}}, {"name": "코인", "items": {"KRW-BTC": None}}]}
+            self.names = {"NVDA": "엔비디아"}
+            self.cls = {s: "us_equity" for s in ("NVDA", "AMD", "TM", "SOXL", "OBSCURE")} | {"KRW-BTC": "crypto", "KRW-X": "crypto"}
+            self.known = set(self.cls)
+
+        def worker(self, path, **q):
+            return {"us_live": False, "items": {"NVDA": 0.01, "AMD": -0.02, "SOXL": 0.3, "OBSCURE": 0.9, "KRW-BTC": 0.001, "KRW-X": -0.05}}
+
+    h = A().home()
+    assert [x["symbol"] for x in h["popular"]] == ["NVDA"]                           # 토요타는 지금 비교할 수 없다
+    assert [g["name"] for g in h["groups"]] == ["반도체", "ETF", "코인"]
+    assert [x["symbol"] for x in h["movers"]["us"]] == ["AMD", "NVDA"]               # 이름 모를 종목과 ETF는 뺀다
+    assert [x["symbol"] for x in h["movers"]["crypto"]] == ["KRW-X", "KRW-BTC"]
+
+
+def test_moves_uses_last_session_for_us_when_closed():
+    w = worker(UP_DOWN)
+    m = w.moves()
+    assert set(m["items"]) == set(UP_DOWN) and m["items"]["UP"] > 0 > m["items"]["DN"] and not m["us_live"]
+    us = ("alpaca", "US")
+    w.close = SimpleNamespace(at="close", t=T0, keys=[us, U("UP")], computed_t={"alpaca": T0},
+                              index={us: (None, T0, 0, {"close": 102.0, "c0": 100.0}), U("UP"): (None, T0, 0, {"close": 1.0, "c0": 100.0})})
+    m2 = w.moves()["items"]
+    assert m2["US"] == 0.02 and m2["UP"] == m["items"]["UP"]                         # 코인은 마지막 장이 아니라 지금 값
+
+
+def test_limit_is_per_key(monkeypatch):
+    monkeypatch.setattr("market.api.time.time", lambda: 120.0)
+    li = Limit()
+    for _ in range(3):
+        li.check("a", USER_PER_MIN)
+    li.n["a"] = USER_PER_MIN
+    with pytest.raises(Bad):
+        li.check("a", USER_PER_MIN)
+    li.check("b", USER_PER_MIN)
 
 
 def test_session_worker_replay_does_not_bring_back_removed_symbol():
