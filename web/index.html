@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" href="data:,">
-<title>지금 비슷하게 움직이는 종목</title>
+<title>지금 유사하게 움직이는 종목</title>
 <style>
 :root { color-scheme: light dark;
   --bg:#f9f9f7; --card:#fff; --ink:#0b0b0b; --mut:#62615c; --line:#e1e0d9; --acc:#2a78d6; --up:#c62f2f; --down:#2a62c9; }
@@ -29,6 +29,7 @@ li b { overflow-wrap:anywhere; } li .nm { font-weight:400; color:var(--mut); fon
 li .why { grid-column:1/-1; }
 .tag { display:inline-block; padding:1px 8px; margin-right:6px; border:1px solid var(--line); border-radius:10px; font-size:12px; }
 .tag.new { border-color:var(--acc); color:var(--ink); font-weight:600; }
+.key { margin:8px 0 12px; } .key dd { margin:2px 0 8px; }
 .up { color:var(--up); } .down { color:var(--down); }
 .head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; } .head h1 { margin:0; }
 .price { font-size:26px; font-weight:600; margin:10px 0 0; } .price span { font-size:16px; }
@@ -61,7 +62,7 @@ const WHY = {
   not_in_universe: "평소 거래가 적거나 상장한 지 얼마 안 돼 비교 대상에서 빠짐", no_bars: "최근 시세 없음", no_data: "최근 시세 없음", unknown_symbol: "모르는 종목",
 };
 const TYPE = { view: "조회", watch_add: "관심 추가", watch_remove: "관심 해제", rec_reflected: "추천에 반영됨" };
-const FROM = { search: "검색", similar: "비슷한 종목", recommend: "추천", watchlist: "관심 종목", detail: "종목 화면" };
+const FROM = { search: "검색", similar: "유사한 종목", recommend: "추천", watchlist: "관심 종목", detail: "종목 화면" };
 const app = $("#app");
 let from = "detail", timer = null, seq = 0;          // seq: 화면이 바뀐 뒤 늦게 온 응답을 버리기 위한 번호
 
@@ -91,13 +92,17 @@ const seg = r => r.us_live || !r.close_at ? "" : `<div class="seg" role="group" 
   `<button data-at="${v}" class="${r.at === v ? "on" : ""}" aria-pressed="${r.at === v}">${t}</button>`).join("")}</div>`;
 const closeNote = r => r.at === "close" ? `<p class="mut num">지금 시세가 아닙니다. 미국 장이 닫혀 있어 마지막 장의 끝 60분(${day(r.close_at)}까지)으로 비교했습니다.</p>` : "";
 // 평소 짝 표시: 최근 거래일들의 상관 순위(market.pairs). usual_rank가 없으면(계산 못 한 종목) 표시하지 않는다
-const tag = (x, at) => !("usual_rank" in x) ? "" : x.usual_rank ? `<span class="tag">평소에도 비슷 · ${x.usual_rank}위</span>` : `<span class="tag new">${at === "close" ? "그때만" : "지금만"} 비슷</span>`;
+const TAG = { usual: `<span class="tag">평소에도 유사</span>`, once: `<span class="tag new">이번 1시간만 유사</span>` };
+const tag = x => !("usual_rank" in x) ? "" : x.usual_rank ? TAG.usual.replace("</span>", ` · ${x.usual_rank}위</span>`) : TAG.once;
 const legend = r => {
   const t = r.results.filter(x => "usual_rank" in x), n = t.filter(x => !x.usual_rank).length;
-  return t.length ? `<p class="mut num">${t.length}개 중 <b>${n}개</b>는 ${r.at === "close" ? "그때만" : "지금만"} 비슷합니다. 평소 짝은 최근 약 한 달(${Number(r.usual_until.slice(5, 7))}월 ${Number(r.usual_until.slice(8))}일까지) 동안 가장 비슷하게 움직인 ${r.usual_k}개입니다.</p>` : "";
+  if (!t.length) return "";
+  const until = `${Number(r.usual_until.slice(5, 7))}월 ${Number(r.usual_until.slice(8))}일`;
+  return `<dl class="key mut num">${n < t.length ? `<dt>${TAG.usual} <b>${t.length - n}개</b></dt><dd>최근 한 달(${until}까지)에도 유사했던 종목. 순위는 한 달 기준.</dd>` : ""}
+    ${n ? `<dt>${TAG.once} <b>${n}개</b></dt><dd>평소엔 덜 유사한데 이번 1시간은 유사. 우연일 수 있음.</dd>` : ""}</dl>`;
 };
 const row = (x, f, at) => `<li><a ${link(x.symbol, f)}><b>${esc(x.symbol)} <span class="nm">${esc(x.name)}</span></b>${pct(x.ret60)}
-  <span class="mut why num">${tag(x, at)}${x.because ? `<b>${esc(x.because)}</b>와 ${at === "close" ? "그때" : "최근"} 60분 움직임이 비슷${at === "close" ? "했음" : "함"} · ` : ""}거리 ${x.distance.toFixed(2)}${at === "close" ? "" : ` · ${hm(x.as_of)} 시세`}${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
+  <span class="mut why num">${tag(x)}${x.because ? `<b>${esc(x.because)}</b>와 유사 · ` : ""}거리 ${x.distance.toFixed(2)}${at === "close" ? "" : ` · ${hm(x.as_of)} 시세`}${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
 
 function chart(el, pts, ac) {
   const W = 360, H = 150, P = 8, B = 14, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
@@ -171,7 +176,7 @@ async function detail(sym, me) {
     $("#pr").innerHTML = `${price(s.price, s.asset_class)} ${pct(s.ret60)}`;
     const last = s.at === "close";
     $("#asof").textContent = !s.as_of ? "최근 시세가 없습니다." : last ? `마지막 미국 장 ${day(s.as_of)} 시세, 그 전 60분 등락` : `${hm(s.as_of)} 시세 기준, 최근 60분 등락`;
-    $("#h").textContent = last ? "마지막 미국 장에서 비슷하게 움직인 종목" : "지금 비슷하게 움직이는 종목";
+    $("#h").textContent = last ? "마지막 미국 장에서 유사하게 움직인 종목" : "지금 유사하게 움직이는 종목";
     $("#seg").innerHTML = (s.asset_class === "crypto" ? seg(s) : "") + closeNote(s);
     if (s.points.length > 1) chart($("#ch"), s.points, s.asset_class);
     const no = reason => `<p class="mut">지금은 비교할 수 없습니다. ${esc(WHY[reason] || reason)}.</p>`;
@@ -180,7 +185,7 @@ async function detail(sym, me) {
       const r = await get("/api/similar", { symbol: sym, k: 10, at: s.at });
       if (me !== seq) return;
       $("#sim").innerHTML = r.error ? no(r.reason)
-        : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 비슷합니다.</p>
+        : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 유사합니다.</p>
           ${r.same_underlying.length ? `<p class="mut">같은 기초자산이라 뺌: ${r.same_underlying.map(x => esc(x.symbol)).join(", ")}</p>` : ""}
           ${legend(r)}<ul>${r.results.map(x => row(x, "similar", r.at)).join("")}</ul>`;
     } catch (e) { if (me === seq) $("#sim").innerHTML = err(e); }
