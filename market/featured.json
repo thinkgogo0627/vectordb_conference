@@ -1,0 +1,18 @@
+{
+  "_설명": "첫 화면의 분야와 미국 주식 한글 이름. 사람이 고르고 고친다. 괄호 안은 다른 이름(검색됨). null이면 symbol_name의 이름을 쓴다 (코인은 업비트 한글 이름).",
+  "popular": ["NVDA", "TSLA", "AAPL", "GOOGL", "MSFT", "KRW-BTC", "KRW-ETH", "KRW-XRP"],
+  "groups": [
+    {"name": "반도체", "items": {"NVDA": "엔비디아", "TSM": "TSMC", "AVGO": "브로드컴", "AMD": "AMD", "MU": "마이크론", "SKHY": "SK하이닉스 ADR", "INTC": "인텔", "QCOM": "퀄컴", "ASML": "ASML", "ARM": "암(ARM)", "AMAT": "어플라이드 머티어리얼즈", "LRCX": "램리서치", "KLAC": "KLA", "TXN": "텍사스 인스트루먼트", "MRVL": "마벨", "SMCI": "슈퍼마이크로", "ADI": "아날로그 디바이시스", "NXPI": "NXP", "ON": "온세미", "SNDK": "샌디스크", "WDC": "웨스턴디지털", "STX": "시게이트"}},
+    {"name": "빅테크·소프트웨어", "items": {"AAPL": "애플", "MSFT": "마이크로소프트", "GOOGL": "알파벳(구글)", "AMZN": "아마존", "META": "메타(페이스북)", "NFLX": "넷플릭스", "ORCL": "오라클", "PLTR": "팔란티어", "CRM": "세일즈포스", "ADBE": "어도비", "IBM": "IBM", "CSCO": "시스코", "NOW": "서비스나우", "SNOW": "스노우플레이크", "CRWD": "크라우드스트라이크", "PANW": "팔로알토 네트웍스", "DELL": "델", "UBER": "우버", "SHOP": "쇼피파이", "SPOT": "스포티파이", "INTU": "인튜이트", "DDOG": "데이터독", "NET": "클라우드플레어", "RBLX": "로블록스"}},
+    {"name": "자동차", "items": {"TSLA": "테슬라", "F": "포드", "GM": "제너럴모터스(GM)", "TM": "토요타", "HMC": "혼다", "RACE": "페라리", "RIVN": "리비안", "LCID": "루시드", "NIO": "니오", "LI": "리오토", "XPEV": "샤오펑"}},
+    {"name": "금융", "items": {"JPM": "JP모건", "BAC": "뱅크오브아메리카", "GS": "골드만삭스", "MS": "모건스탠리", "WFC": "웰스파고", "C": "씨티그룹", "BRK.B": "버크셔 해서웨이", "V": "비자", "MA": "마스터카드", "AXP": "아메리칸 익스프레스", "BLK": "블랙록", "SCHW": "찰스 슈왑", "PYPL": "페이팔", "SOFI": "소파이"}},
+    {"name": "코인 관련주", "items": {"COIN": "코인베이스", "MSTR": "스트래티지(마이크로스트래티지)", "HOOD": "로빈후드", "CRCL": "서클", "MARA": "마라 홀딩스", "RIOT": "라이엇 플랫폼스", "CLSK": "클린스파크"}},
+    {"name": "에너지", "items": {"XOM": "엑슨모빌", "CVX": "셰브론", "OXY": "옥시덴털", "COP": "코노코필립스", "SLB": "슐럼버거(SLB)", "DVN": "데번 에너지", "HAL": "할리버튼", "BP": "BP", "SHEL": "쉘", "NEE": "넥스트에라 에너지", "GEV": "GE 버노바", "VST": "비스트라", "CEG": "콘스텔레이션 에너지", "CCJ": "카메코", "OKLO": "오클로", "SMR": "뉴스케일 파워", "FSLR": "퍼스트솔라", "ENPH": "인페이즈"}},
+    {"name": "소비·유통", "items": {"WMT": "월마트", "COST": "코스트코", "KO": "코카콜라", "PEP": "펩시코(펩시)", "MCD": "맥도날드", "SBUX": "스타벅스", "NKE": "나이키", "DIS": "디즈니", "CPNG": "쿠팡", "BABA": "알리바바", "PDD": "핀둬둬(테무)", "JD": "징둥닷컴", "HD": "홈디포", "TGT": "타깃", "KR": "크로거", "PG": "P&G(프록터앤드갬블)", "LULU": "룰루레몬", "CMG": "치폴레", "ABNB": "에어비앤비", "BKNG": "부킹홀딩스", "EBAY": "이베이", "PM": "필립모리스"}},
+    {"name": "제약·헬스케어", "items": {"LLY": "일라이릴리", "NVO": "노보노디스크", "JNJ": "존슨앤드존슨", "PFE": "화이자", "MRNA": "모더나", "ABBV": "애브비", "MRK": "머크", "UNH": "유나이티드헬스", "AMGN": "암젠", "GILD": "길리어드", "ISRG": "인튜이티브 서지컬", "HIMS": "힘스앤허스"}},
+    {"name": "항공·우주·방산", "items": {"BA": "보잉", "LMT": "록히드마틴", "RTX": "RTX(레이시온)", "NOC": "노스롭그루먼", "GD": "제너럴 다이내믹스", "GE": "GE 에어로스페이스", "RKLB": "로켓랩", "ASTS": "AST 스페이스모바일", "JOBY": "조비", "ACHR": "아처", "DAL": "델타항공", "UAL": "유나이티드항공", "AAL": "아메리칸항공", "CAT": "캐터필러"}},
+    {"name": "양자컴퓨터", "items": {"IONQ": "아이온큐", "RGTI": "리게티", "QBTS": "디웨이브 퀀텀", "QUBT": "퀀텀 컴퓨팅"}},
+    {"name": "ETF", "items": {"SPY": "S&P500 ETF", "QQQ": "나스닥100 ETF", "DIA": "다우존스 ETF", "IWM": "러셀2000 ETF", "SMH": "반도체 ETF", "TQQQ": "나스닥100 3배 ETF", "SOXL": "반도체 3배 ETF", "IBIT": "비트코인 ETF", "GLD": "금 ETF", "SLV": "은 ETF", "USO": "원유 ETF", "TLT": "미국 장기국채 ETF"}},
+    {"name": "코인", "items": {"KRW-BTC": null, "KRW-ETH": null, "KRW-XRP": null, "KRW-SOL": null, "KRW-DOGE": null, "KRW-ADA": null, "KRW-TRX": null, "KRW-LINK": null, "KRW-AVAX": null, "KRW-DOT": null, "KRW-SUI": null, "KRW-XLM": null, "KRW-BCH": null, "KRW-SHIB": null, "KRW-PEPE": null, "KRW-NEAR": null, "KRW-HBAR": null, "KRW-ONDO": null}}
+  ]
+}

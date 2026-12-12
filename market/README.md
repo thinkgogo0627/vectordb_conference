@@ -1,6 +1,6 @@
 # market/: 업비트 + 미국 주식 실시간 파이프라인
 
-설계는 [docs/design/market-reco.md](../docs/design/market-reco.md)에 있다. 지금 구현된 것은 ① 수집과 ② 1분봉 정규화다.
+설계는 [docs/design/market-reco.md](../docs/design/market-reco.md)에 있다. 구현된 것: 수집, 1분봉 정규화, 기능 1(지금 비슷한 종목), 기능 3(관심 종목 추천)의 (a)와 모바일 화면. 기능 2(희귀도)는 아직 없다.
 
 ## 수집기
 
@@ -64,6 +64,7 @@ python -m market.verify_upbit --since 2026-11-24T16:35:00Z --until 2026-11-24T16
 |---|---|
 | `features.py` | 1분봉 → 60분 창의 5분 묶음 12개 → 30차원 벡터 (가격 12, 거래량 12, 요약 6). 거래 부족·정규장 밖·종목 목록 밖이면 벡터를 만들지 않는다 (설계 4절) |
 | `backfill.py` | 과거 1분봉으로 종목별 평소 값(`symbol_ref`: 평소 5분 변동폭, 시간대별 평소 거래량, 5분 묶음 채움 비율)과 오늘의 종목 목록(채움 80% 이상)을 만들고, 목록 종목의 1분봉을 `bars_1m`에 넣는다 (이미 있는 행은 그대로 둔다) |
+| `pairs.py` | 같은 기초자산 쌍(`symbol_pair`). 기본은 상품군 목록 `same_underlying_manual.json`, 목록 밖은 미국 정규장 5분 수익률 \|corr\| ≥ 0.98만 자동. 0.85 이상인데 목록에 없는 쌍은 검토 후보로 출력. 기능 1이 결과에서 접는다 (BTC ↔ IBIT, NVDA ↔ NVDL) |
 | `cdc.py` | Debezium 커넥터 `market-bars` (`bars_1m` → `market.public.bars_1m`, poll 50ms) |
 | `vector_worker.py` | CDC를 받아 종목별 최근 80분 1분봉을 유지하고, 소스별로 분이 넘어가면 전 종목 벡터를 다시 계산해 현재 상태 인덱스(Flat)를 바꾼다. 지난 분의 정정이 오면 그 종목만 다시 계산한다. HTTP `/similar`, `/status` |
 | `similar.py` | 조회 명령 |
@@ -72,11 +73,46 @@ python -m market.verify_upbit --since 2026-11-24T16:35:00Z --until 2026-11-24T16
 python -m market.backfill upbit --days 7 --top 150     # 업비트: 24시간 거래대금 상위 150종목, 7일
 python -m market.backfill alpaca --days 20             # 미국: 상장 전 종목, 직전 20거래일 IEX (약 1시간)
 python -m market.backfill upbit-gap --hours 2          # 실시간 수집 시작 전 빈 구간 메우기 (평소 값은 그대로)
+python -m market.pairs build                           # 같은 기초자산 쌍과 평소 짝 (벡터 워커 시작 전, 과거 데이터를 넣은 뒤)
+python -m market.pairs show KRW-BTC                    # 한 종목의 짝과 상관
 python -m market.cdc register                          # 과거 데이터를 다 넣은 뒤에 등록 (넣는 중에 등록하면 수백만 행이 CDC로 흐른다)
 python -m market.vector_worker
-python -m market.similar KRW-BTC                       # 지금 BTC와 비슷하게 움직이는 종목 top-10
+python -m market.similar KRW-BTC                       # 지금 BTC와 비슷하게 움직이는 종목 top-10 (같은 기초자산은 접음)
+python -m market.similar KRW-BTC --no-fold             # 접지 않고 그대로
 python -m market.similar NVDA --scope crypto
 python -m market.similar                               # 상태: 인덱스 종목 수, 제외 이유별 수, 지연
 ```
 
 미국 주식 벡터는 창이 정규장 안에 있어야 해서 장 시작 60분 뒤(한국 시간 겨울 00:30)부터 나온다.
+
+## 기능 3 "관심 종목 추천"과 화면 (`names`, `session_worker`, `api`, `web/`)
+
+```
+화면(web/index.html) ─ 조회·관심 추가/해제 → api ─→ Kafka user.events → session_worker → Postgres user_event, user_watch
+화면 ← 추천 ← api (관심 종목을 DB에서 읽음) ← vector_worker /recommend
+```
+
+| 모듈 | 하는 일 |
+|---|---|
+| `names.py` | 종목 이름(`symbol_name`). 업비트 한글 이름, Alpaca 회사 이름 |
+| `session_worker.py` | `user.events`를 읽어 기록(`user_event`)과 지금 관심 종목(`user_watch`)을 한 트랜잭션으로 쓴다. 같은 이벤트를 다시 읽어도 결과가 같다. 한 번에 하나만 띄운다 |
+| `vector_worker.py` `/recommend` | 관심 종목 중 하나와 가장 가까운 종목을 이유(`because`)와 함께 준다. 관심 종목, 그와 같은 기초자산, 24시간 안에 본 종목은 뺀다. 한 관심 종목이 결과를 다 차지하지 못하게 개수를 제한한다 |
+| `api.py` | 화면과 JSON API (8790). 접근 제한은 파일 맨 위 설명을 본다 |
+| `web/index.html` | 모바일 화면 한 장. 빌드 없이 그대로 배포한다 |
+
+```bash
+python -m market.names                # 한 번 (종목 목록을 바꿨으면 다시)
+python -m market.session_worker
+python -m market.api                  # http://localhost:8790  (수집기, bar_builder, vector_worker가 켜져 있어야 한다)
+```
+
+- 시점(`at`): 미국 장이 닫혀 있고 미국 주식이 끼어 있으면 마지막 정규장의 끝 60분(`close`)으로, 아니면 지금(`now`)으로 비교한다.
+  명령으로는 `python -m market.similar NVDA --close`.
+- 첫 화면의 대표 종목·분야와 미국 주식 한글 이름: `market/featured.json`(사람이 고르고 고친다). 고친 뒤 `market.api`를 재시작한다.
+  '크게 움직인 미국 주식'은 이 목록의 종목에서만 고른다.
+- 평소 짝 표시: `pairs build`가 최근 20거래일 상관 상위 50개를 `symbol_usual`에 저장한다. 검색·추천 결과의 `usual_rank`가 순위면
+  "평소에도 유사", null이면 "이번 1시간만 유사"이다. 다시 만든 뒤에는 벡터 워커를 재시작한다.
+- 테마 ETF와의 차이 평가: `python -m market.eval_theme` (약 15분). 결과는 `docs/results/market_theme/result.json`, 해석은 worklog 2026-12-12.
+- 이벤트 종류: `view`(종목을 열었다), `watch_add`, `watch_remove`, `rec_reflected`(관심 종목을 바꾼 뒤 추천에 반영되기까지 화면이 잰 시간, `meta.ms`).
+- `surface`는 어디서 눌렀는지(검색, 비슷한 종목, 추천 …), `origin`은 사람(`human`)인지 가상 사용자(`sim`)인지다.
+- 로컬에서는 `alpaca_collector`를 켜지 않는다. 키 하나에 연결이 1개라 서버 수집이 끊긴다.

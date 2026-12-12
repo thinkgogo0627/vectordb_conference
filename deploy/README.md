@@ -37,9 +37,53 @@ tmux new -s backfill
 
 ## 6. CDC 등록과 벡터 워커 (과거 데이터를 다 넣은 뒤)
 ```bash
+.venv/bin/python -m market.pairs build                  # 같은 기초자산 쌍 (BTC ↔ IBIT)과 평소 짝. 출력의 상관 분포를 확인
 .venv/bin/python -m market.cdc register
 sudo systemctl enable --now market@vector_worker
 .venv/bin/python -m market.similar KRW-BTC
+```
+
+## 7. R2 보관 (원천 메시지 + Postgres 일일 덤프)
+`.env`에 R2 설정 4줄을 더한다 (로컬 `.env`나 Cloudflare 대시보드에서 직접 복사):
+```bash
+nano .env
+# S3_ENDPOINT=https://<계정ID>.r2.cloudflarestorage.com
+# S3_BUCKET=...
+# S3_ACCESS_KEY=...
+# S3_SECRET_KEY=...
+```
+```bash
+git pull && bash deploy/setup.sh                       # 새 패키지(boto3, pyarrow)와 백업 타이머 등록
+.venv/bin/python -m market.r2 ls market/                # R2 접속 확인
+sudo systemctl enable --now market@archiver market-pgbackup.timer
+bash deploy/pg_backup.sh                                # 덤프 한 번 바로 올려 보기
+.venv/bin/python -m market.r2 ls market/
+```
+- 원천 메시지: `market/raw/<토픽>/date=YYYY-MM-DD/p<파티션>-<첫 오프셋>-<끝 오프셋>.parquet`, 10분마다.
+  올리기에 성공한 뒤에만 Kafka 오프셋을 커밋하므로 빠지는 메시지는 없고, 중복은 (토픽, 파티션, offset)으로 걸러 낸다.
+- Postgres: 매일 22:00 UTC에 `market/pgdump/YYYY-MM-DD.dump`, 최근 3개만 남긴다.
+
+## 8. 기능 3과 앱 API
+```bash
+.venv/bin/python -m market.names                       # 종목 이름 (한 번)
+sudo systemctl restart market@vector_worker            # /recommend가 들어간 새 코드
+sudo systemctl enable --now market@session_worker market@api
+curl -s "http://127.0.0.1:8790/api/symbols?q=NVDA"
+```
+- API는 서버 안(127.0.0.1:8790)에서만 듣는다. 보안 그룹은 그대로 둔다.
+- 밖으로 열기 전에 `.env`에 `MARKET_API_TOKEN`(긴 무작위 값)과 `MARKET_API_ORIGINS`(화면 주소)를 넣고 `market@api`를 재시작한다.
+  토큰이 없으면 터널을 거친 요청은 모두 거절된다.
+- 토큰이 있으면 **주소를 아는 사람은 누구나** 첫 화면에서 이름을 적고 들어온다. 사용자마다 ID(`u_...`)가 따로 생겨 기록이 섞이지 않는다.
+  주인 토큰은 나눠 주지 않는다. 이것을 바꾸면 들어와 있던 사용자가 모두 끊긴다.
+- 임시 주소로 열기 (다시 켜면 주소가 바뀌고, 브라우저에 저장된 사용자도 새로 시작한다):
+```bash
+sudo systemd-run --unit=market-tunnel --collect cloudflared tunnel --url http://127.0.0.1:8790
+sudo journalctl -u market-tunnel --no-pager | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
+sudo systemctl stop market-tunnel                              # 끄기
+```
+- 사용자별 기록 수:
+```bash
+docker compose -f deploy/docker-compose.server.yml exec postgres psql -U exp -d exp -c "SELECT a.name, a.user_id, count(e.*) AS events, count(*) FILTER (WHERE e.type='view') AS views, count(*) FILTER (WHERE e.type='watch_add') AS adds, count(DISTINCT e.symbol) AS symbols FROM app_user a LEFT JOIN user_event e USING (user_id) GROUP BY 1, 2 ORDER BY 3 DESC"
 ```
 
 ## 운영

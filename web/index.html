@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>지금 유사하게 움직이는 종목</title>
+<style>
+:root { color-scheme: light dark;
+  --bg:#f9f9f7; --card:#fff; --ink:#0b0b0b; --mut:#62615c; --line:#e1e0d9; --acc:#2a78d6; --up:#c62f2f; --down:#2a62c9; }
+@media (prefers-color-scheme: dark) { :root {
+  --bg:#0d0d0d; --card:#1a1a19; --ink:#fff; --mut:#a3a29b; --line:#2c2c2a; --acc:#3987e5; --up:#f07878; --down:#79a9f5; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui, -apple-system, "Malgun Gothic", sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+main { max-width:560px; margin:0 auto; padding:16px 16px calc(84px + env(safe-area-inset-bottom)); }
+h1 { font-size:20px; margin:4px 0 12px; } h2 { font-size:15px; margin:22px 0 8px; }
+p { margin:8px 0; } .mut { color:var(--mut); font-size:13px; } .num { font-variant-numeric:tabular-nums; }
+a { color:var(--acc); }
+input { width:100%; min-height:44px; padding:10px 12px; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; }
+input[type=checkbox] { width:20px; min-height:20px; margin:0; accent-color:var(--acc); }
+label { display:block; } label.row2 { display:flex; gap:8px; align-items:center; min-height:44px; }
+button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:8px 14px; cursor:pointer; white-space:nowrap; }
+button.on { background:#256abf; border-color:#256abf; color:#fff; }
+:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+li + li { border-top:1px solid var(--line); }
+li a, li .r { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:10px 14px; color:inherit; text-decoration:none; }
+li b { overflow-wrap:anywhere; } li .nm { font-weight:400; color:var(--mut); font-size:13px; }
+li .why { grid-column:1/-1; }
+.tag { display:inline-block; padding:1px 8px; margin-right:6px; border:1px solid var(--line); border-radius:10px; font-size:12px; }
+.tag.new { border-color:var(--acc); color:var(--ink); font-weight:600; }
+.key { margin:8px 0 12px; } .key dd { margin:2px 0 8px; }
+.up { color:var(--up); } .down { color:var(--down); }
+.head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; } .head h1 { margin:0; }
+.price { font-size:26px; font-weight:600; margin:10px 0 0; } .price span { font-size:16px; }
+svg { display:block; width:100%; height:150px; touch-action:pan-y; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chips a { display:inline-flex; align-items:center; min-height:40px; padding:4px 14px; border:1px solid var(--line); border-radius:20px; background:var(--card); color:inherit; text-decoration:none; }
+.chips a.off { color:var(--mut); border-style:dashed; }
+.chips button { min-height:40px; border-radius:20px; } .pick { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); } h2 .mut { font-weight:400; }
+.seg { display:flex; gap:8px; margin:12px 0; } .seg button { flex:1; }
+summary { margin-top:24px; min-height:44px; cursor:pointer; }
+.join { max-width:420px !important; margin:8vh auto 0; } .join form { margin:24px 0 16px; } .join form button { width:100%; margin-top:12px; } .join input { margin-top:6px; }
+.who { display:flex; justify-content:space-between; align-items:center; gap:12px; } nav[hidden] { display:none !important; }
+.eye { margin:0; color:var(--acc); font-size:13px; font-weight:600; }
+/* 폰: 아래 탭. 넓은 화면: 왼쪽 사이드바 */
+nav { position:fixed; inset:auto 0 0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+nav .brand, nav small { display:none; }
+nav a { flex:1; text-align:center; padding:8px 4px; color:var(--mut); text-decoration:none; font-size:14px; }
+nav a b { display:block; font-size:12px; font-weight:600; }
+nav a[aria-current] { color:var(--acc); font-weight:600; }
+@media (min-width:860px) {
+  main { max-width:none; margin:0 0 0 248px; padding:32px 40px 48px; }
+  main > * { max-width:1080px; } .out main { margin-left:0; }
+  h1 { font-size:26px; margin:2px 0 20px; } .head h1 { font-size:26px; }
+  nav { inset:0 auto 0 0; width:248px; flex-direction:column; gap:6px; padding:28px 14px; border-top:0; border-right:1px solid var(--line); }
+  nav .brand { display:block; margin:0 12px 18px; font-size:17px; font-weight:700; line-height:1.35; }
+  nav a { flex:none; text-align:left; padding:12px 14px; border-radius:12px; font-size:16px; color:var(--ink); }
+  nav a b { font-size:13px; color:var(--acc); } nav small { display:block; margin-top:2px; font-size:13px; font-weight:400; color:var(--mut); }
+  nav a:hover { background:var(--bg); }
+  nav a[aria-current] { background:#256abf; color:#fff; } nav a[aria-current] b, nav a[aria-current] small { color:#fff; }
+  nav a.sub { margin-top:auto; }
+  .mut, li .nm { font-size:14px; } .tag { font-size:13px; } li b { font-size:17px; } li a, li .r { padding:12px 18px; }
+  .cols { display:grid; grid-template-columns:minmax(0,5fr) minmax(0,6fr); gap:32px; align-items:start; }
+  .cols2 { display:grid; grid-template-columns:1fr 1fr; gap:0 32px; }
+  .cols > .card { position:sticky; top:32px; padding:20px; background:var(--card); border:1px solid var(--line); border-radius:16px; }
+  .cols h2 { margin-top:0; font-size:17px; } svg { height:220px; }
+}
+.err { border:1px solid var(--up); border-radius:10px; padding:10px 12px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav aria-label="기능"><p class="brand">지금 유사하게<br>움직이는 종목</p>
+<a href="#/"><b>기능 1</b>유사 종목 찾기<small>한 종목과 유사하게 움직인 종목</small></a>
+<a href="#/rec"><b>기능 3</b>관심 종목 추천<small>관심 종목과 유사한 다른 종목</small></a>
+<a href="#/log" class="sub"><b>기록</b>내 활동<small>본 종목, 반영 시간, 설정</small></a></nav>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  mem: {},                                            // 브라우저가 저장을 막으면 화면을 닫을 때까지만 기억한다
+  get: (k, d) => { try { return localStorage.getItem(k) ?? store.mem[k] ?? d; } catch { return store.mem[k] ?? d; } },
+  set: (k, v) => { store.mem[k] = v; try { localStorage.setItem(k, v); } catch { /* 사생활 보호 모드 */ } },
+  del: k => { delete store.mem[k]; try { localStorage.removeItem(k); } catch { /* 사생활 보호 모드 */ } },
+};
+const cfg = () => ({ api: store.get("api", "").replace(/\/+$/, ""), token: store.get("token", ""), user: store.get("user", "me") });
+const WHY = {
+  outside_session: "미국 정규장 밖이거나 개장 후 60분이 지나지 않음", old: "장이 끝나 지금 시세가 아님", too_sparse: "최근 60분 거래가 적음",
+  not_in_universe: "평소 거래가 적거나 상장한 지 얼마 안 돼 비교 대상에서 빠짐", no_bars: "최근 시세 없음", no_data: "최근 시세 없음", unknown_symbol: "모르는 종목",
+};
+const TYPE = { view: "조회", watch_add: "관심 추가", watch_remove: "관심 해제", rec_reflected: "추천에 반영됨" };
+const FROM = { home: "첫 화면", search: "검색", similar: "유사한 종목", recommend: "추천", watchlist: "관심 종목", detail: "종목 화면" };
+const app = $("#app");
+let from = "detail", timer = null, seq = 0;          // seq: 화면이 바뀐 뒤 늦게 온 응답을 버리기 위한 번호
+
+async function call(path, opt = {}) {
+  const c = cfg();
+  const headers = { ...(c.token ? { Authorization: "Bearer " + c.token } : {}), ...(opt.body ? { "Content-Type": "application/json" } : {}) };
+  let r;
+  try { r = await fetch(c.api + path, { ...opt, headers }); } catch { throw new Error("서버에 연결하지 못했습니다."); }
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(r.status === 401 ? "접속 정보가 맞지 않습니다. 기록 탭에서 나가기를 누르고 다시 시작해 주세요." : (b.error || "서버 오류"));
+  return b;
+}
+const get = (path, q = {}) => call(path + "?" + new URLSearchParams(q));
+const send = (type, symbol, surface, meta = {}) =>
+  call("/api/events", { method: "POST", body: JSON.stringify({ user: cfg().user, type, symbol, surface, meta }) });
+
+const pct = x => x == null ? "" : `<span class="num ${x > 0 ? "up" : x < 0 ? "down" : ""}">${x > 0 ? "+" : ""}${(x * 100).toFixed(2)}%</span>`;
+const price = (x, ac) => x == null ? "-"
+  : ac === "crypto" ? x.toLocaleString("ko-KR", { maximumFractionDigits: x < 1 ? 6 : x < 100 ? 2 : 0 }) + "원"
+  : "$" + x.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const hm = t => new Date(t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+const err = e => `<p class="err" role="alert">${esc(e.message)}</p>`;
+const link = (s, f) => `href="#/s/${encodeURIComponent(s)}" data-from="${f}"`;
+// 이름을 크게, 코드를 작게. 이름을 모르면 코드만
+const title = x => `<b>${esc(x.name || x.symbol)}${x.name ? ` <span class="nm">${esc(x.symbol)}</span>` : ""}</b>`;
+// 와/과: 마지막 한글의 받침으로 고른다 ("알파벳(구글)" → 구글과). 한글로 끝나지 않으면 와
+const wa = s => { const c = s.replace(/\)+$/, "").slice(-1).charCodeAt(0) - 0xAC00; return c >= 0 && c < 11172 && c % 28 ? "과" : "와"; };
+// 미국 장이 닫혀 있을 때만: 지금(코인만) ↔ 마지막 미국 장
+const day = t => new Date(t).toLocaleString("ko-KR", { month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+const seg = r => r.us_live || !r.close_at ? "" : `<div class="seg" role="group" aria-label="비교 시점">${[["now", "지금 (코인만)"], ["close", "마지막 미국 장"]].map(([v, t]) =>
+  `<button data-at="${v}" class="${r.at === v ? "on" : ""}" aria-pressed="${r.at === v}">${t}</button>`).join("")}</div>`;
+const closeNote = r => r.at === "close" ? `<p class="mut num">지금 시세가 아닙니다. 미국 장이 닫혀 있어 마지막 장의 끝 60분(${day(r.close_at)}까지)으로 비교했습니다.</p>` : "";
+// 평소 짝 표시: 최근 거래일들의 상관 순위(market.pairs). usual_rank가 없으면(계산 못 한 종목) 표시하지 않는다
+const TAG = { usual: `<span class="tag">평소에도 유사</span>`, once: `<span class="tag new">이번 1시간만 유사</span>` };
+const tag = x => !("usual_rank" in x) ? "" : x.usual_rank ? TAG.usual.replace("</span>", ` · ${x.usual_rank}위</span>`) : TAG.once;
+const legend = r => {
+  const t = r.results.filter(x => "usual_rank" in x), n = t.filter(x => !x.usual_rank).length;
+  if (!t.length) return "";
+  const until = `${Number(r.usual_until.slice(5, 7))}월 ${Number(r.usual_until.slice(8))}일`;
+  return `<dl class="key mut num">${n < t.length ? `<dt>${TAG.usual} <b>${t.length - n}개</b></dt><dd>최근 한 달(${until}까지)에도 유사했던 종목. 순위는 한 달 기준.</dd>` : ""}
+    ${n ? `<dt>${TAG.once} <b>${n}개</b></dt><dd>평소엔 덜 유사한데 이번 1시간은 유사. 우연일 수 있음.</dd>` : ""}</dl>`;
+};
+const row = (x, f, at) => `<li><a ${link(x.symbol, f)}>${title(x)}${pct(x.ret60)}
+  <span class="mut why num">${tag(x)}${x.because ? `<b>${esc(x.because_name || x.because)}</b>${wa(x.because_name || x.because)} 유사 · ` : ""}거리 ${x.distance.toFixed(2)}${at === "close" ? "" : ` · ${hm(x.as_of)} 시세`}${x.same_underlying?.length ? " · 같은 기초자산 " + esc(x.same_underlying.join(", ")) : ""}</span></a></li>`;
+
+function chart(el, pts, ac) {
+  const W = 360, H = 150, P = 8, B = 14, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const X = v => P + (v - x0) / (x1 - x0 || 1) * (W - 2 * P), Y = v => y1 === y0 ? H / 2 : P + (y1 - v) / (y1 - y0) * (H - P - B - 6);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="최근 60분 가격, 최저 ${price(y0, ac)}, 최고 ${price(y1, ac)}">
+    <line x1="0" x2="${W}" y1="${H - B + 6}" y2="${H - B + 6}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>
+    <polyline fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"
+      points="${pts.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>
+    <line class="cur" y1="0" y2="${H - B + 6}" stroke="var(--mut)" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>
+    <p class="mut num" style="margin:0"></p>`;
+  const base = `${hm(x0)}~${hm(x1)} · 최저 ${price(y0, ac)} · 최고 ${price(y1, ac)}`;
+  const tip = $("p", el), cur = $(".cur", el), svg = $("svg", el);
+  tip.textContent = base;
+  svg.onpointermove = e => {
+    const b = svg.getBoundingClientRect(), t = (e.clientX - b.left) / b.width * W;
+    const p = pts.reduce((a, q) => Math.abs(X(q[0]) - t) < Math.abs(X(a[0]) - t) ? q : a);
+    cur.setAttribute("x1", X(p[0])); cur.setAttribute("x2", X(p[0])); cur.setAttribute("visibility", "visible");
+    tip.textContent = `${hm(p[0])} · ${price(p[1], ac)}`;
+  };
+  svg.onpointerleave = () => { cur.setAttribute("visibility", "hidden"); tip.textContent = base; };
+}
+
+// ---------- 첫 화면: 사용자 이름 ----------
+function join() {
+  app.innerHTML = `<div class="join"><h1>지금 유사하게 움직이는 종목</h1>
+    <p>최근 1시간 동안 유사하게 움직인 코인과 미국 주식을 찾아 줍니다.</p>
+    <form id="f"><label>사용자 이름<input name="name" maxlength="20" required autocomplete="off" placeholder="별명을 적어 주세요"></label><button class="on">시작</button></form>
+    <div id="note" aria-live="polite"></div>
+    <p class="mut">시작하면 이름, 열어 본 종목, 관심 추가·해제와 그 시각이 저장되고 학회 발표에 쓰입니다. 실명 대신 별명을 적어 주세요. 지우고 싶으면 주소를 보낸 사람에게 말해 주세요.</p>
+    <p class="mut">투자 조언이 아닙니다.</p></div>`;
+  $("#f").onsubmit = async e => {
+    e.preventDefault();
+    const b = $("#f button");
+    b.disabled = true;
+    try {
+      const r = await call("/api/join", { method: "POST", body: JSON.stringify({ name: new FormData(e.target).get("name").trim() }) });
+      for (const k of ["token", "user", "name"]) store.set(k, r[k]);
+      route();
+    } catch (x) { $("#note").innerHTML = err(x); b.disabled = false; }
+  };
+}
+
+// ---------- 첫 화면: 눌러서 고르기 + 검색 ----------
+function search(me) {
+  app.innerHTML = `<p class="eye">기능 1</p><h1>어떤 종목이 궁금하세요?</h1><label><span class="mut">종목을 누르거나 이름으로 찾아보세요</span>
+    <input id="q" type="search" autocomplete="off" placeholder="엔비디아, 비트코인, NVDA" value="${esc(store.get("q", ""))}"></label><div id="out" style="margin-top:14px"></div>`;
+  const q = $("#q"), out = $("#out");
+  let t = null, n = 0, home = null, group = store.get("group", "");
+  const pills = xs => `<div class="chips">${xs.map(x => `<a ${link(x.symbol, "home")}>${esc(x.name || x.symbol)}</a>`).join("")}</div>`;
+  const list = xs => `<ul>${xs.map(x => `<li><a ${link(x.symbol, "home")}>${title(x)}${pct(x.ret60)}</a></li>`).join("")}</ul>`;
+  const draw = () => {
+    if (!home) { out.innerHTML = `<p class="mut">불러오는 중…</p>`; return; }
+    const g = home.groups.find(x => x.name === group) || home.groups[0], us = home.movers.us, co = home.movers.crypto;
+    out.innerHTML = `<h2>대표 종목</h2>${pills(home.popular)}
+      <div class="cols2">${us.length ? `<section><h2>크게 움직인 미국 주식 <span class="mut">${home.us_live ? "최근 60분" : "마지막 미국 장의 끝 60분"}</span></h2>${list(us)}</section>` : ""}
+      ${co.length ? `<section><h2>크게 움직인 코인 <span class="mut">최근 60분</span></h2>${list(co)}</section>` : ""}</div>
+      ${g ? `<h2>분야별로 고르기</h2><div class="chips" role="group" aria-label="분야">${home.groups.map(x => `<button data-g="${esc(x.name)}" class="${x === g ? "on" : ""}" aria-pressed="${x === g}">${esc(x.name)}</button>`).join("")}</div>
+      <div class="pick">${pills(g.items)}</div>` : ""}`;
+  };
+  const load = async () => {
+    try { home = await get("/api/home"); } catch (e) { if (me === seq && !q.value.trim() && !home) out.innerHTML = err(e); return; }
+    if (me === seq && !q.value.trim()) draw();
+  };
+  out.onclick = e => { const b = e.target.closest("[data-g]"); if (b) { group = b.dataset.g; store.set("group", group); draw(); $(`[data-g="${CSS.escape(group)}"]`, out).focus({ preventScroll: true }); } };
+  const run = async () => {
+    const v = q.value.trim(), mine = ++n;
+    store.set("q", v);
+    if (!v) return draw();
+    try {
+      const r = await get("/api/symbols", { q: v });
+      if (mine !== n) return;
+      out.innerHTML = r.results.length
+        ? `<ul>${r.results.map(x => `<li><a ${link(x.symbol, "search")}>${title(x)}<span class="mut">${x.in_universe ? (x.asset_class === "crypto" ? "코인" : "미국 주식") : "비교 대상 아님"}</span></a></li>`).join("")}</ul>`
+        : `<p>맞는 종목이 없습니다.</p><p class="mut">코인과 미국 주식만 찾을 수 있습니다. 한국 주식은 없습니다. 덜 알려진 미국 주식은 영어 이름이나 종목 코드로 찾아 주세요.</p>`;
+    } catch (e) { if (mine === n) out.innerHTML = err(e); }
+  };
+  q.oninput = () => { clearTimeout(t); t = setTimeout(run, 200); };
+  run();
+  load();
+  timer = setInterval(() => { if (!document.hidden) load(); }, 30000);
+}
+
+// ---------- 종목 화면 (기능 1) ----------
+async function detail(sym, me) {
+  const surface = from;
+  from = "detail";                                    // 새로고침·뒤로 가기로 다시 열면 "종목 화면"으로 남는다
+  app.innerHTML = `<p class="mut">불러오는 중…</p>`;
+  let first = true, at = "auto";
+  const load = async () => {
+    let s;
+    try { s = await get("/api/symbol", { symbol: sym, user: cfg().user, at }); } catch (e) {
+      if (me === seq) (first ? app : $("#note")).innerHTML = err(e);
+      return;
+    }
+    if (me !== seq) return;
+    if (s.us_live && at !== "auto") { at = "auto"; return load(); }      // 보는 동안 장이 열렸다
+    if (s.error) { app.innerHTML = `<p class="err">${esc(s.error)}: ${esc(sym)}</p>`; return; }
+    if (first) {
+      first = false;
+      app.innerHTML = `<div class="cols"><section class="card"><p class="eye">기능 1 · 기준 종목</p><div class="head"><div><h1>${esc(s.name || sym)}</h1><span class="mut">${esc(sym)}</span></div><button id="w"></button></div>
+        <p class="price num" id="pr"></p><p class="mut num" id="asof" style="margin-top:0"></p><div id="ch"></div><div id="note" aria-live="polite"></div></section>
+        <section><h2 id="h"></h2><div id="seg"></div><div id="sim"><p class="mut">찾는 중…</p></div></section></div>`;
+      star(s.watched);
+      $("#w").onclick = () => toggle(sym, me);
+      $("#seg").onclick = e => { const b = e.target.closest("[data-at]"); if (b) { at = b.dataset.at; load(); } };
+      send("view", sym, surface, { at: s.at }).catch(e => { if (me === seq) $("#note").innerHTML = err(new Error("조회 기록을 남기지 못했습니다. " + e.message)); });
+    }
+    $("#pr").innerHTML = `${price(s.price, s.asset_class)} ${pct(s.ret60)}`;
+    const last = s.at === "close";
+    $("#asof").textContent = !s.as_of ? "최근 시세가 없습니다." : last ? `마지막 미국 장 ${day(s.as_of)} 시세, 그 전 60분 등락` : `${hm(s.as_of)} 시세 기준, 최근 60분 등락`;
+    $("#h").textContent = last ? "마지막 미국 장에서 유사하게 움직인 종목" : "지금 유사하게 움직이는 종목";
+    $("#seg").innerHTML = (s.asset_class === "crypto" ? seg(s) : "") + closeNote(s);
+    if (s.points.length > 1) chart($("#ch"), s.points, s.asset_class);
+    const no = reason => `<p class="mut">지금은 비교할 수 없습니다. ${esc(WHY[reason] || reason)}.</p>`;
+    if (s.reason !== "ok") { $("#sim").innerHTML = no(s.reason); return; }
+    try {
+      const r = await get("/api/similar", { symbol: sym, k: 10, at: s.at });
+      if (me !== seq) return;
+      $("#sim").innerHTML = r.error ? no(r.reason)
+        : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 유사합니다.</p>
+          ${r.same_underlying.length ? `<p class="mut">같은 기초자산이라 뺌: ${r.same_underlying.map(x => esc(x.symbol)).join(", ")}</p>` : ""}
+          ${legend(r)}<ul>${r.results.map(x => row(x, "similar", r.at)).join("")}</ul>`;
+    } catch (e) { if (me === seq) $("#sim").innerHTML = err(e); }
+  };
+  await load();
+  if (me === seq) timer = setInterval(() => { if (!document.hidden) load(); }, 20000);
+}
+
+function star(on) {
+  const b = $("#w");
+  b.className = on ? "on" : "";
+  b.textContent = on ? "★ 관심" : "☆ 관심";
+  b.setAttribute("aria-pressed", on);
+}
+
+async function toggle(sym, me) {
+  const b = $("#w"), add = !b.classList.contains("on"), t0 = performance.now();
+  b.disabled = true;
+  try {
+    const { event_id } = await send(add ? "watch_add" : "watch_remove", sym, "detail");
+    if (me === seq) star(add);
+    for (;;) {                                        // 추천 결과에 이 변경이 들어갈 때까지 걸린 시간을 잰다
+      const r = await get("/api/recommend", { user: cfg().user, after: event_id });
+      const ms = Math.round(performance.now() - t0);
+      if (r.applied) {
+        if (me === seq) $("#note").innerHTML = `<p class="mut num">${add ? "관심 추가" : "관심 해제"}가 추천에 ${(ms / 1000).toFixed(2)}초 만에 반영됐습니다.</p>`;
+        send("rec_reflected", sym, "detail", { ms, ref: event_id }).catch(() => {});
+        break;
+      }
+      if (ms > 10000) throw new Error("10초가 지나도 추천에 반영되지 않았습니다. 세션 처리기가 켜져 있는지 확인해 주세요.");
+      await new Promise(f => setTimeout(f, 50));
+    }
+  } catch (e) { if (me === seq) $("#note").innerHTML = err(e); } finally { b.disabled = false; }
+}
+
+// ---------- 추천 (기능 3) ----------
+async function rec(me) {
+  app.innerHTML = `<p class="eye">기능 3</p><h1>관심 종목 추천</h1><div id="out"><p class="mut">불러오는 중…</p></div>`;
+  let at = "auto";
+  const load = async () => {
+    const seen = store.get("seen", "0");
+    try {
+      const r = await get("/api/recommend", { user: cfg().user, k: 10, seen, at });
+      if (me !== seq) return;
+      if (r.us_live && at !== "auto") { at = "auto"; return load(); }
+      if (!r.watch.length) {
+        $("#out").innerHTML = `<p>아직 관심 종목이 없습니다. 종목 화면에서 <b>☆ 관심</b>을 누르면 여기에 추천이 나옵니다.</p><p><a href="#/">종목 찾기</a></p>`;
+        return;
+      }
+      const no = Object.fromEntries(r.unavailable.map(x => [x.symbol, WHY[x.reason] || x.reason]));
+      $("#out").innerHTML = `<div class="cols"><section class="card"><h2>내 관심 종목 ${r.watch.length}개</h2><div class="chips">${r.watch.map(x => `<a class="${no[x.symbol] ? "off" : ""}" ${link(x.symbol, "watchlist")}>${esc(x.name || x.symbol)}</a>`).join("")}</div>
+        ${r.unavailable.map(x => `<p class="mut">${esc(x.symbol)}: 추천에 쓰지 못했습니다. ${esc(no[x.symbol])}.</p>`).join("")}
+        <label class="row2"><input id="seen" type="checkbox" ${seen === "1" ? "checked" : ""}><span>이미 본 종목도 보기${seen === "0" && r.seen ? ` <span class="mut">(24시간 안에 본 ${r.seen}개 뺌)</span>` : ""}</span></label></section>
+        <section><h2>${r.at === "close" ? "마지막 미국 장에서 같이 움직인 다른 종목" : "지금 같이 움직이는 다른 종목"}</h2>${seg(r)}${closeNote(r)}
+        ${r.results.length ? `${legend(r)}<ul>${r.results.map(x => row(x, "recommend", r.at)).join("")}</ul>` : `<p class="mut">추천할 종목이 없습니다.</p>`}</section></div>`;
+      document.querySelectorAll("#out [data-at]").forEach(b => b.onclick = () => { at = b.dataset.at; load(); });
+      $("#seen").onchange = e => { store.set("seen", e.target.checked ? "1" : "0"); load(); };
+    } catch (e) { if (me === seq) $("#out").innerHTML = err(e); }
+  };
+  await load();
+  if (me === seq) timer = setInterval(() => { if (!document.hidden) load(); }, 20000);
+}
+
+// ---------- 기록 ----------
+async function log(me) {
+  const c = cfg();
+  app.innerHTML = `<p class="eye">기록</p><h1>내 활동</h1><p class="who"><span>사용자 <b>${esc(store.get("name", c.user))}</b></span><button id="bye">나가기</button></p><div id="out"><p class="mut">불러오는 중…</p></div>
+    <details><summary>관리자 설정</summary><form id="f">
+    <p><label><span class="mut">사용자 이름 (영문·숫자)</span><input name="user" value="${esc(c.user)}" pattern="[A-Za-z0-9_\\-]{1,32}" required></label></p>
+    <p><label><span class="mut">서버 주소 (비우면 이 화면과 같은 주소)</span><input name="api" type="url" value="${esc(c.api)}"></label></p>
+    <p><label><span class="mut">접근 토큰</span><input name="token" type="password" autocomplete="off" value="${esc(c.token)}"></label></p><button>저장</button></form></details>`;
+  $("#f").onsubmit = e => { e.preventDefault(); store.del("name"); for (const [k, v] of new FormData(e.target)) store.set(k, v.trim()); route(); };
+  $("#bye").onclick = () => { if (!confirm("나가면 이 기기에서 지금 기록과 관심 종목을 다시 볼 수 없습니다. 나갈까요?")) return; ["token", "user", "name"].forEach(store.del); location.hash = "#/"; route(); };
+  try {
+    const r = await get("/api/log", { user: c.user });
+    if (me !== seq) return;
+    const s = ms => (ms / 1000).toFixed(2) + "초";
+    $("#out").innerHTML = (r.reflect.n ? `<p class="num">관심 종목을 바꾼 뒤 추천에 반영되기까지: 중앙값 ${s(r.reflect.p50_ms)}, p95 ${s(r.reflect.p95_ms)} (${r.reflect.n}번)</p>` : "")
+      + (r.events.length ? `<ul>${r.events.map(x => `<li><div class="r"><b>${esc(x.name || x.symbol)} <span class="nm">${esc(TYPE[x.type] || x.type)}${x.type === "view" ? " · " + esc(FROM[x.surface] || x.surface) + "에서" : ""}${x.type === "rec_reflected" && x.meta.ms ? " · " + s(x.meta.ms) : ""}</span></b><span class="mut num">${new Date(x.ts).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}</span></div></li>`).join("")}</ul>`
+        : `<p class="mut">아직 기록이 없습니다. 종목을 열면 여기에 쌓입니다.</p>`);
+  } catch (e) { if (me === seq) $("#out").innerHTML = err(e); }
+}
+
+function route() {
+  clearInterval(timer);
+  const me = ++seq, h = location.hash || "#/";
+  const tab = h.startsWith("#/rec") ? "#/rec" : h.startsWith("#/log") ? "#/log" : "#/";
+  document.querySelectorAll("nav a").forEach(a => a.getAttribute("href") === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+  scrollTo(0, 0);
+  const out = !store.get("token", "");
+  $("nav").hidden = out; document.body.classList.toggle("out", out);
+  if (out) return join();                             // 시작을 누르면 원래 열려던 화면으로 간다
+  if (h.startsWith("#/s/")) detail(decodeURIComponent(h.slice(4)), me);
+  else if (tab === "#/rec") rec(me);
+  else if (tab === "#/log") log(me);
+  else search(me);
+}
+document.addEventListener("click", e => { const a = e.target.closest("a[data-from]"); if (a) from = a.dataset.from; });
+addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>

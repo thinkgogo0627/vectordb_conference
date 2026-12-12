@@ -32,6 +32,30 @@ CREATE TABLE IF NOT EXISTS symbol_ref (
     PRIMARY KEY (source, symbol)
 );
 
+-- 같은 기초자산 쌍 (market.pairs가 만든다. 설계 4절). 양방향 저장.
+-- 행 = 상품군 목록의 쌍 + 미국 정규장 5분 수익률 |corr| >= 0.8인 쌍. 기능 1은 same인 쌍을 접는다 (BTC ↔ IBIT, NVDA ↔ NVDL).
+CREATE TABLE IF NOT EXISTS symbol_pair (
+    source_a TEXT NOT NULL, symbol_a TEXT NOT NULL,
+    source_b TEXT NOT NULL, symbol_b TEXT NOT NULL,
+    corr     DOUBLE PRECISION,                 -- 인버스는 음수. 상관을 못 쟀으면 NULL
+    n        INTEGER NOT NULL,                 -- 겹친 5분 수익률 수
+    asof     TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (source_a, symbol_a, source_b, symbol_b)
+);
+ALTER TABLE symbol_pair ALTER COLUMN corr DROP NOT NULL;
+ALTER TABLE symbol_pair ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT false;   -- 상품군 목록에 있음
+ALTER TABLE symbol_pair ADD COLUMN IF NOT EXISTS same   BOOLEAN NOT NULL DEFAULT false;   -- 같은 기초자산 (목록 또는 |corr| >= 0.98)
+
+-- 평소 짝 (market.pairs가 만든다): 최근 거래일들에 가장 비슷하게 움직인 종목 순위. 같은 기초자산은 뺀다. 한 방향 저장.
+CREATE TABLE IF NOT EXISTS symbol_usual (
+    source_a TEXT NOT NULL, symbol_a TEXT NOT NULL,
+    source_b TEXT NOT NULL, symbol_b TEXT NOT NULL,
+    rank     SMALLINT NOT NULL,                -- 1 = 상관이 가장 높음
+    corr     DOUBLE PRECISION NOT NULL,
+    until    DATE NOT NULL,                    -- 계산에 쓴 마지막 미국 거래일
+    PRIMARY KEY (source_a, symbol_a, source_b, symbol_b)
+);
+
 -- 거래 정지·재개 (Alpaca statuses). 종목마다 최신 상태 한 행. 이력은 CDC로 남는다.
 CREATE TABLE IF NOT EXISTS symbol_status (
     source       TEXT   NOT NULL,
@@ -44,4 +68,42 @@ CREATE TABLE IF NOT EXISTS symbol_status (
     recv_ts      BIGINT NOT NULL,
     built_ts     BIGINT NOT NULL,
     PRIMARY KEY (source, symbol)
+);
+
+-- 종목 이름 (market.names가 만든다). 화면 표시와 검색용
+CREATE TABLE IF NOT EXISTS symbol_name (
+    source TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    name   TEXT NOT NULL,                          -- '비트코인' | 'NVIDIA Corporation'
+    PRIMARY KEY (source, symbol)
+);
+
+-- ⑦ 사용자 이벤트 기록 (기능 3). market.session_worker가 Kafka user.events를 읽어 쓴다.
+-- 같은 event_id는 한 번만 들어간다 (Kafka를 다시 읽어도 결과가 같다).
+CREATE TABLE IF NOT EXISTS user_event (
+    event_id   TEXT   PRIMARY KEY,
+    user_id    TEXT   NOT NULL,
+    type       TEXT   NOT NULL,                    -- watch_add | watch_remove | view | rec_reflected
+    symbol     TEXT   NOT NULL,
+    surface    TEXT   NOT NULL,                    -- 어디서 눌렀나: home | search | similar | recommend | watchlist | detail
+    origin     TEXT   NOT NULL,                    -- human | sim (가상 사용자)
+    meta       JSONB  NOT NULL DEFAULT '{}',
+    recv_ts    BIGINT NOT NULL,                    -- API가 받은 시각 (ms)
+    applied_ts BIGINT NOT NULL                     -- DB에 반영한 시각 (ms)
+);
+CREATE INDEX IF NOT EXISTS user_event_user ON user_event (user_id, recv_ts DESC);
+
+-- 지금 관심 종목. user_event의 watch_add/watch_remove를 순서대로 적용한 결과
+CREATE TABLE IF NOT EXISTS user_watch (
+    user_id  TEXT   NOT NULL,
+    symbol   TEXT   NOT NULL,
+    added_ts BIGINT NOT NULL,
+    PRIMARY KEY (user_id, symbol)
+);
+
+-- 앱 사용자. 첫 화면에서 이름을 적으면 market.api가 만든다. user_event·user_watch의 user_id와 같다 (주인의 me는 여기 없다)
+CREATE TABLE IF NOT EXISTS app_user (
+    user_id    TEXT   PRIMARY KEY,               -- u_<무작위 12자>
+    name       TEXT   NOT NULL,                  -- 본인이 적은 이름. 겹칠 수 있다
+    created_ts BIGINT NOT NULL
 );

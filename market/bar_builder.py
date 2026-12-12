@@ -35,24 +35,18 @@ def start_offsets(c: Consumer, store: Store, assigned: set | None = None) -> lis
     """아직 읽고 있지 않은 (토픽, 파티션)의 시작 오프셋. 처음 시작할 때와, 실행 중에 새 토픽이 생겼을 때 쓴다.
     (서버를 새로 띄우면 bar_builder가 수집기보다 먼저 떠서 토픽이 아직 없을 수 있다)"""
     assigned = assigned or set()
+    existing = c.list_topics(timeout=10).topics
+    new = [(src, t, p) for src, topics in SOURCES.items() for t in topics if t in existing
+           for p in existing[t].partitions if (t, p) not in assigned]
+    if not new:         # 15초마다 불린다. 아래 조회는 무겁고, 도는 동안 봉을 쓰지 못하므로 새 토픽이 있을 때만 한다.
+        return []
     with store.conn.cursor() as cur:
         cur.execute("SELECT source, (extract(epoch FROM max(minute_ts)) * 1000)::bigint FROM bars_1m "
                     "WHERE minute_ts > now() - interval '4 days' GROUP BY source")
         last = dict(cur.fetchall())
     store.conn.commit()
-    existing = c.list_topics(timeout=10).topics
-    tps = []
-    for src, topics in SOURCES.items():
-        for t in topics:
-            if t not in existing:
-                continue
-            for p in existing[t].partitions:
-                if (t, p) in assigned:
-                    continue
-                if src in last:
-                    tps.append(TopicPartition(t, p, int(last[src] - LOOKBACK_MS)))
-                else:
-                    tps.append(TopicPartition(t, p, OFFSET_BEGINNING))
+    tps = [TopicPartition(t, p, int(last[src] - LOOKBACK_MS) if src in last else OFFSET_BEGINNING)
+           for src, t, p in new]
     timed = [tp for tp in tps if tp.offset >= 0]
     resolved = c.offsets_for_times(timed, timeout=10) if timed else []
     out = [tp for tp in tps if tp.offset < 0] + resolved
