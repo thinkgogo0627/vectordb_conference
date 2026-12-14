@@ -19,7 +19,7 @@
 
 새 화면을 더하는 방법: `web/js/`에 파일을 만들고, `web/js/app.js`의 `ROUTES`와 `web/index.html`의 `nav`·`script`에 한 줄씩 넣는다. 빌드는 없다.
 
-**기능 2를 시작하기 전에 범위를 정한다.** 설계의 6개월치 인덱스는 3.5~4.5GB로 추정하는데, 서버(8GB)의 여유 메모리는 12-12에 3.3GB였다. 기간이나 종목을 줄이고, 계산은 `vector_worker`와 다른 프로세스에서 한다 (인덱스를 만드는 동안 기능 1·3이 느려지지 않게).
+**기능 2를 맡았으면 [docs/design/feature2-rarity.md](docs/design/feature2-rarity.md)부터 읽는다.** 범위(최근 1개월), 응답 모양, 만드는 순서, 일정, 완료 기준이 있다. 화면 담당은 [예시 응답](docs/design/feature2-sample.json)으로 바로 시작할 수 있다.
 
 ## 내 PC에서 켜기 (코인만, 키 필요 없음)
 필요한 것: Python 3.11 이상, Docker Desktop.
