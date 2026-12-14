@@ -5,7 +5,7 @@
 
 ## 1. 코드 받기
 ```bash
-git clone -b feat/market-collector https://github.com/thinkgogo0627/vectordb_conference.git
+git clone https://github.com/thinkgogo0627/vectordb_conference.git
 cd vectordb_conference
 ```
 
@@ -85,6 +85,15 @@ sudo systemctl stop market-tunnel                              # 끄기
 ```bash
 docker compose -f deploy/docker-compose.server.yml exec postgres psql -U exp -d exp -c "SELECT a.name, a.user_id, count(e.*) AS events, count(*) FILTER (WHERE e.type='view') AS views, count(*) FILTER (WHERE e.type='watch_add') AS adds, count(DISTINCT e.symbol) AS symbols FROM app_user a LEFT JOIN user_event e USING (user_id) GROUP BY 1, 2 ORDER BY 3 DESC"
 ```
+
+## 머지한 것을 서버에 반영하기
+서버는 `master`를 받는다. 처음 한 번만 `git switch master`를 한다 (전에는 `feat/market-collector`를 받았다).
+```bash
+git pull
+sudo systemctl restart market@api                      # PR 설명의 "서버에 반영할 때 필요한 것"에 적힌 서비스만
+```
+- 화면 주소는 바뀌지 않는다 (`market-tunnel`은 따로 돈다). 서버를 재부팅하거나 `market-tunnel`을 다시 켜면 바뀌므로, 공유하는 동안에는 재부팅과 `apt upgrade`를 하지 않는다.
+- 되돌리기: `git log --oneline -5`로 이전 커밋을 찾아 `git switch --detach <커밋>` 하고 재시작한다. 다시 최신으로는 `git switch master`.
 
 ## 운영
 - 상태: `systemctl status 'market@*'`, `docker compose -f deploy/docker-compose.server.yml ps`

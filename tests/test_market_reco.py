@@ -1,5 +1,6 @@
 """기능 3: 추천 계산(DB 없이), 이벤트 검사, 접근 제한, 세션 처리기 재처리 안전성(로컬 Postgres가 있을 때만)."""
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -11,8 +12,8 @@ import numpy as np
 import psycopg
 import pytest
 
-from market.api import (FEATURED, USER_PER_MIN, Api, Bad, Limit, caller, check_event, ko_matches, make_handler, tidy,
-                        user_token)
+from market.api import (FEATURED, USER_PER_MIN, WEB, Api, Bad, Limit, caller, check_event, ko_matches, make_handler,
+                        static_file, tidy, user_token)
 from market.features import MIN, Ref
 from market.session_worker import apply, parse
 from market.store import Store
@@ -160,6 +161,15 @@ def test_korean_names_and_aliases():
     assert ko_matches(ko, "암") == (["ARM"], ["AMGN", "ARM"])                       # 정확히 맞는 것을 따로
     assert ko_matches(ko, "비트 코인etf") == (["IBIT"], ["IBIT"]) and ko_matches(ko, " ") == ([], [])
     assert tidy("NIO Inc. American depositary shares, each representing one") == "NIO Inc." and tidy("Nike, Inc.") == "Nike, Inc."
+
+
+def test_static_serves_page_files_and_nothing_else():
+    html = static_file("/").read_text(encoding="utf-8")
+    refs = re.findall(r'(?:src|href)="((?:js/)?[\w.]+\.(?:js|css))"', html)
+    assert refs and all(static_file("/" + r) for r in refs)                          # index.html이 부르는 파일이 모두 있다
+    assert {f"js/{p.name}" for p in (WEB / "js").glob("*.js")} == {r for r in refs if r.endswith(".js")}
+    for bad in ("/../.env", "/js/../../.env", "/%2e%2e/.env", "/js", "//etc/passwd", "/.env"):
+        assert static_file(bad) is None
 
 
 def test_featured_list_is_consistent():

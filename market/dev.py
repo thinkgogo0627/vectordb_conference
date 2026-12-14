@@ -1,0 +1,38 @@
+"""내 PC에서 코인만으로 전체를 켠다 (Ctrl+C로 모두 끈다). 준비는 CONTRIBUTING.md.
+
+    python -m market.dev
+
+미국 주식 수집기(alpaca_collector)는 일부러 넣지 않았다. 키 하나에 연결이 1개라, 서버와 같은 키로 켜면 서버 수집이 끊긴다.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+
+MODULES = ["upbit_collector", "bar_builder", "session_worker", "vector_worker", "api"]
+
+
+def main() -> None:
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    ps = {m: subprocess.Popen([sys.executable, "-m", f"market.{m}"], env=env) for m in MODULES}
+    print("[dev] 화면: http://localhost:8790  (첫 목록이 나오기까지 1~2분). 끄기: Ctrl+C", flush=True)
+    try:
+        while True:
+            dead = [m for m, p in ps.items() if p.poll() is not None]
+            if dead:
+                print(f"[dev] {', '.join(dead)}가 꺼져서 모두 끈다. 위의 오류를 확인한다.", flush=True)
+                break
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    for p in ps.values():
+        if p.poll() is None:
+            p.terminate()
+    for p in ps.values():
+        p.wait()
+
+
+if __name__ == "__main__":
+    main()
