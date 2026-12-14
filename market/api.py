@@ -29,6 +29,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import psycopg
 
@@ -48,6 +49,17 @@ MAX_BODY = 4096
 USER_PER_MIN = 600                         # 관심을 누르면 화면이 추천을 0.05초마다 다시 묻는다 (최대 10초)
 JOIN_PER_MIN = 60                          # 발표장처럼 여럿이 같은 IP를 쓰는 경우를 막지 않을 만큼
 PROXY_HEADERS = ("Cf-Connecting-Ip", "X-Forwarded-For", "Forwarded")
+
+
+STATIC = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+
+
+def static_file(path: str) -> Path | None:
+    """화면 파일. web/ 안에 실제로 있는 파일의 목록에서만 고르므로 밖의 파일은 나가지 않는다."""
+    if path == "/":
+        path = "/index.html"
+    return next((p for p in WEB.rglob("*") if p.suffix in STATIC and p.is_file()
+                 and path == "/" + p.relative_to(WEB).as_posix()), None)
 
 
 class Bad(Exception):
@@ -319,8 +331,10 @@ def make_handler(api: Api, token: str | None, origins: set[str]):
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
-            if u.path in ("/", "/index.html"):
-                return self._send(200, (WEB / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if not u.path.startswith("/api/"):
+                f = static_file(u.path)
+                return self._send(200, f.read_bytes(), STATIC[f.suffix] + "; charset=utf-8") if f else \
+                    self._json(404, {"error": "없는 주소"})
 
             def user():
                 if self.user:

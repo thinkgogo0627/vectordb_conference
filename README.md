@@ -1,3 +1,17 @@
+# vectordb_conference
+
+원본 DB와 벡터 인덱스 사이의 간극을 재는 실험과, 실시간 시세로 유사 종목을 찾는 서비스.
+
+| 폴더 | 내용 | 설명 |
+|---|---|---|
+| `market/`, `web/` | 업비트·미국 주식 실시간 파이프라인, API, 화면 | [market/README.md](market/README.md) |
+| `pipeline/` | 실험 1(시간 간극), 실험 2(구조 간극) | 아래 |
+| `collector/` | 위키 편집 스트림 수집기 | 아래 |
+| `deploy/` | 서버(AWS) 배포와 운영 | [deploy/README.md](deploy/README.md) |
+| `docs/` | 목적, 설계, 결과, 작업 기록 | |
+
+**같이 작업하려면 [CONTRIBUTING.md](CONTRIBUTING.md)부터 읽는다.**
+
 # wiki-collector
 
 위키피디아 실시간 편집 스트림(Wikimedia EventStreams `recentchange`)을 24시간 받아서,

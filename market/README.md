@@ -88,7 +88,7 @@ python -m market.similar                               # 상태: 인덱스 종�
 ## 기능 3 "관심 종목 추천"과 화면 (`names`, `session_worker`, `api`, `web/`)
 
 ```
-화면(web/index.html) ─ 조회·관심 추가/해제 → api ─→ Kafka user.events → session_worker → Postgres user_event, user_watch
+화면(web/) ─ 조회·관심 추가/해제 → api ─→ Kafka user.events → session_worker → Postgres user_event, user_watch
 화면 ← 추천 ← api (관심 종목을 DB에서 읽음) ← vector_worker /recommend
 ```
 
@@ -98,7 +98,8 @@ python -m market.similar                               # 상태: 인덱스 종�
 | `session_worker.py` | `user.events`를 읽어 기록(`user_event`)과 지금 관심 종목(`user_watch`)을 한 트랜잭션으로 쓴다. 같은 이벤트를 다시 읽어도 결과가 같다. 한 번에 하나만 띄운다 |
 | `vector_worker.py` `/recommend` | 관심 종목 중 하나와 가장 가까운 종목을 이유(`because`)와 함께 준다. 관심 종목, 그와 같은 기초자산, 24시간 안에 본 종목은 뺀다. 한 관심 종목이 결과를 다 차지하지 못하게 개수를 제한한다 |
 | `api.py` | 화면과 JSON API (8790). 접근 제한은 파일 맨 위 설명을 본다 |
-| `web/index.html` | 모바일 화면 한 장. 빌드 없이 그대로 배포한다 |
+| `web/` | 화면. 빌드 없이 그대로 배포한다. `index.html`(뼈대와 메뉴), `style.css`, `js/`(기능별 파일. `common.js`는 모두 같이 쓴다) |
+| `dev.py` | 내 PC에서 코인만으로 전체를 켠다 (`CONTRIBUTING.md`) |
 
 ```bash
 python -m market.names                # 한 번 (종목 목록을 바꿨으면 다시)

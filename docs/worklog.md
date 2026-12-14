@@ -1067,3 +1067,31 @@
   - 서버, 실제 폰, 미국 장이 열려 있을 때의 화면 [미실행]
 - 남은 불확실성·후속: 한글 이름과 분야는 사용자가 아직 검토하지 않았다.
 - 설계 피드백: 없음
+
+## 무관: 팀원과 나눠 작업하기 위한 레포 정리 (2026-12-14) — 부분 완료
+- 브랜치/커밋: `chore/team-setup` / 미커밋
+- 변경 범위:
+  - `web/`: `index.html` 하나를 `index.html`(뼈대), `style.css`, `js/`(common, join, feature1, feature3, log, app)로 나눔. 화면 동작은 그대로다
+  - `market/api.py`: `web/` 안의 화면 파일을 보냄. `market/dev.py`: 로컬에서 코인만으로 전체 켜기
+  - `.github/workflows/test.yml`(PR마다 market 테스트와 JS 문법), `.github/pull_request_template.md`, `CONTRIBUTING.md`
+  - `AGENTS.md`: 팀원 PR은 worklog를 고치지 않고 PR 설명에 적는다. `README.md` 폴더 안내, `deploy/README.md` 서버가 `master`를 받게
+  - 무관 사유: T-xx가 없는 협업 준비다.
+- 계획과 달라진 점: 폴더는 옮기지 않았다. 서버의 서비스 이름과 명령이 경로에 묶여 있고, 옮기면 진행 중인 작업과 충돌한다.
+- 검증:
+  - market 테스트 51개 통과. 깨끗한 Python 3.12 컨테이너와 빈 Postgres 16에서도 51개 통과 (GitHub Actions와 같은 구성) [충족]
+  - 로컬 `market.dev`로 첫 화면, 종목(코인·미국), 관심 추가, 추천, 기록 화면이 예전처럼 동작. 콘솔 오류 없음 [충족]
+  - `web/` 밖의 파일(`/../.env` 등)은 404 [충족]
+  - GitHub Actions 실제 실행, 서버 반영, 빈 PC에서 `CONTRIBUTING.md` 순서대로 처음부터 [미실행]
+- 남은 불확실성·후속:
+  - 서버에서 `master`로 바꾸고 `market@api`를 재시작해야 한다. 코드만 받고 재시작하지 않으면 화면이 깨진다 (옛 API는 나뉜 파일을 보내지 못한다).
+  - `master` 보호(테스트 통과와 리뷰 필수)는 GitHub 설정에서 사람이 켜야 한다.
+- 설계 피드백: 설계의 6개월 과거 구간 인덱스(추정 3.5~4.5GB)는 VM 12GB를 가정했다. 지금 서버는 8GB이고 12-12에 여유가 3.3GB였다. 기능 2는 기간이나 종목을 줄여야 한다.
+
+## 무관: PR 자동 테스트 파일 보류 (2026-12-14) — 부분 완료
+- 브랜치/커밋: `chore/team-setup`
+- 변경 범위: 위 기록의 `.github/workflows/test.yml`을 커밋에서 뺐다. `CONTRIBUTING.md`는 PR 전에 직접 테스트하는 것으로 바꿈
+  - 무관 사유: T-xx가 없는 협업 준비다.
+- 계획과 달라진 점: PR마다 테스트가 자동으로 돌지 않는다. 이 PC의 GitHub 토큰에 `workflow` 권한이 없어 푸시가 거절됐다.
+- 검증: GitHub Actions 실제 실행 [미실행]
+- 남은 불확실성·후속: 권한을 켜거나 GitHub 웹에서 파일을 추가하면 자동 테스트가 돈다.
+- 설계 피드백: 없음
