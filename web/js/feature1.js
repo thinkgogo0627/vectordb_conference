@@ -77,7 +77,7 @@ async function detail(sym, me) {
       const r = await get("/api/similar", { symbol: sym, k: 10, at: s.at });
       if (me !== seq) return;
       $("#sim").innerHTML = r.error ? no(r.reason)
-        : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 반영 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 유사합니다.</p>
+        : `<p class="mut num">${last ? "" : `${hm(r.as_of)} 시세 · ${Math.round(r.indexed_s_ago)}초 전 업데이트 · `}${r.candidates.toLocaleString()}종목과 비교. 거리가 작을수록 유사합니다.</p>
           ${r.same_underlying.length ? `<p class="mut">같은 기초자산이라 뺌: ${r.same_underlying.map(x => esc(x.symbol)).join(", ")}</p>` : ""}
           ${legend(r)}<ul>${r.results.map(x => row(x, "similar", r.at)).join("")}</ul>`;
     } catch (e) { if (me === seq) $("#sim").innerHTML = err(e); }
@@ -103,11 +103,11 @@ async function toggle(sym, me) {
       const r = await get("/api/recommend", { user: cfg().user, after: event_id });
       const ms = Math.round(performance.now() - t0);
       if (r.applied) {
-        if (me === seq) $("#note").innerHTML = `<p class="mut num">${add ? "관심 추가" : "관심 해제"}가 추천에 ${(ms / 1000).toFixed(2)}초 만에 반영됐습니다.</p>`;
+        if (me === seq) $("#note").innerHTML = `<p class="mut num">${add ? "관심 종목에 넣었습니다" : "관심 종목에서 뺐습니다"}. 추천 목록이 ${(ms / 1000).toFixed(2)}초 만에 바뀌었습니다.</p>`;
         send("rec_reflected", sym, "detail", { ms, ref: event_id }).catch(() => {});
         break;
       }
-      if (ms > 10000) throw new Error("10초가 지나도 추천에 반영되지 않았습니다. 세션 처리기가 켜져 있는지 확인해 주세요.");
+      if (ms > 10000) throw new Error("관심 종목은 저장했지만 추천 목록이 아직 바뀌지 않았습니다. 잠시 뒤 추천 탭에서 다시 확인해 주세요.");
       await new Promise(f => setTimeout(f, 50));
     }
   } catch (e) { if (me === seq) $("#note").innerHTML = err(e); } finally { b.disabled = false; }

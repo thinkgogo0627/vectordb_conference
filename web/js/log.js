@@ -13,7 +13,7 @@ async function log(me) {
     const r = await get("/api/log", { user: c.user });
     if (me !== seq) return;
     const s = ms => (ms / 1000).toFixed(2) + "초";
-    $("#out").innerHTML = (r.reflect.n ? `<p class="num">관심 종목을 바꾼 뒤 추천에 반영되기까지: 중앙값 ${s(r.reflect.p50_ms)}, p95 ${s(r.reflect.p95_ms)} (${r.reflect.n}번)</p>` : "")
+    $("#out").innerHTML = (r.reflect.n ? `<p class="num">관심 종목을 바꾸면 추천 목록이 바뀌기까지: 보통 ${s(r.reflect.p50_ms)}, 느릴 때 ${s(r.reflect.p95_ms)} (${r.reflect.n}번 잰 값)</p>` : "")
       + (r.events.length ? `<ul>${r.events.map(x => `<li><div class="r"><b>${esc(x.name || x.symbol)} <span class="nm">${esc(TYPE[x.type] || x.type)}${x.type === "view" ? " · " + esc(FROM[x.surface] || x.surface) + "에서" : ""}${x.type === "rec_reflected" && x.meta.ms ? " · " + s(x.meta.ms) : ""}</span></b><span class="mut num">${new Date(x.ts).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}</span></div></li>`).join("")}</ul>`
         : `<p class="mut">아직 기록이 없습니다. 종목을 열면 여기에 쌓입니다.</p>`);
   } catch (e) { if (me === seq) $("#out").innerHTML = err(e); }
