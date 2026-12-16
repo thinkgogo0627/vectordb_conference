@@ -247,6 +247,48 @@ def test_session_worker_replay_does_not_bring_back_removed_symbol():
         s.close()
 
 
+def test_recent_basis_uses_last_three_opened_symbols():
+    """기능 3-2: 최근에 연 종목 3개(같은 종목은 한 번, 24시간 안)를 기준으로 쓰고, 연 종목은 추천에서 뺀다."""
+    try:
+        s = Store()
+    except psycopg.OperationalError:
+        pytest.skip("로컬 Postgres 없음")
+    now = int(datetime.now(timezone.utc).timestamp() * 1000)
+    views = [("OLD", now - 25 * 3600_000), ("A", now - 50_000), ("B", now - 40_000), ("A", now - 30_000),
+             ("C", now - 20_000), ("D", now - 10_000)]
+    calls = []
+
+    class A(Api):
+        def __init__(self):
+            self.names = {}
+
+        def worker(self, path, **q):
+            calls.append(q)
+            return {"used": q["symbols"].split(","), "unavailable": [], "candidates": 1, "results": []}
+
+    def clean():
+        for t in ("user_event", "user_watch"):
+            s.conn.execute(f"DELETE FROM {t} WHERE user_id = '__test__'")
+        s.conn.commit()
+
+    clean()
+    try:
+        apply(s.conn, [{"event_id": f"test-r{i}", "user_id": "__test__", "type": "view", "symbol": sym, "surface": "detail",
+                        "origin": "sim", "meta": {}, "recv_ts": ts} for i, (sym, ts) in enumerate(views)])
+        apply(s.conn, [{"event_id": "test-rw", "user_id": "__test__", "type": "watch_add", "symbol": "W", "surface": "detail",
+                        "origin": "sim", "meta": {}, "recv_ts": now}])
+        r = A().recommend("__test__", 10, False, "", "now", basis="recent")
+        assert calls[-1]["symbols"] == "D,C,A"                                       # 최신 순, A는 한 번, 오래된 OLD와 B는 밖
+        assert set(calls[-1]["exclude"].split(",")) == {"A", "B", "C", "D"}          # 24시간 안에 연 종목은 추천에서 뺀다
+        assert [x["symbol"] for x in r["base"]] == ["D", "C", "A"] and r["watch"] == [] and r["basis"] == "recent"
+        assert r["seen"] == 1                                                        # 기준이 아닌 본 종목 B
+        w = A().recommend("__test__", 10, True, "", "now")
+        assert calls[-1] == {"symbols": "W", "exclude": "", "k": 10, "at": "now"} and [x["symbol"] for x in w["watch"]] == ["W"]
+    finally:
+        clean()
+        s.close()
+
+
 def _bars(slope, t):
     return {t - (60 - i) * MIN: (p, p, p, p, 20.0) for i in range(60) for p in [100 * np.exp(slope * (i + 1) / 60)]}
 

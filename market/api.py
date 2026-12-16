@@ -1,4 +1,4 @@
-"""⑧ 앱 API: 기능 1(지금 비슷한 종목), 기능 3(관심 종목 추천), 사용자 이벤트 받기. 화면(web/)도 같이 준다.
+"""⑧ 앱 API: 기능 1(지금 비슷한 종목), 기능 3(3-1 관심 종목 추천, 3-2 최근 찾아본 종목 추천), 사용자 이벤트 받기. 화면(web/)도 같이 준다.
 
     python -m market.api                       # http://localhost:8790  (이 PC에서만)
     python -m market.api --host 0.0.0.0        # 같은 와이파이의 폰에서. MARKET_API_TOKEN이 있어야 켜진다
@@ -41,6 +41,7 @@ WORKER = os.environ.get("MARKET_WORKER_URL", "http://127.0.0.1:8780")
 WEB = C.ROOT / "web"
 FEATURED = C.ROOT / "market" / "featured.json"           # 첫 화면의 분야, 미국 주식 한글 이름
 SEEN_MS = 24 * 3600 * 1000                 # 이 시간 안에 본 종목은 "이미 본 종목"
+RECENT_N = 3                               # 기능 3-2: 최근에 연 종목 몇 개를 추천의 기준으로 쓰나
 SURFACES = {"home", "search", "similar", "recommend", "watchlist", "detail"}
 ORIGINS = {"human", "sim"}
 USER_RE = re.compile(r"[A-Za-z0-9_-]{1,32}")
@@ -220,20 +221,26 @@ class Api:
         r = self.worker("/similar", symbol=sym, k=k, at=at)
         return r | {"results": self.named(r.get("results", [])), "same_underlying": self.named(r.get("same_underlying", []))}
 
-    def recommend(self, user: str, k: int, include_seen: bool, after: str, at: str) -> dict:
-        """after: 방금 보낸 이벤트 id. 그 이벤트가 반영된 뒤의 추천인지 applied로 알려 준다 (반영 지연 측정)."""
+    def recommend(self, user: str, k: int, include_seen: bool, after: str, at: str, basis: str = "watch") -> dict:
+        """basis: watch(기능 3-1, 관심 종목 기준) | recent(기능 3-2, 최근에 연 종목 RECENT_N개 기준).
+        after: 방금 보낸 이벤트 id. 그 이벤트가 DB에 들어간 뒤의 추천인지 applied로 알려 준다 (걸린 시간 측정)."""
+        since = int(time.time() * 1000) - SEEN_MS
         with self.db() as c, c.transaction():
-            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")      # applied와 관심 종목을 같은 시점에서 읽는다
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")      # applied와 기준 종목을 같은 시점에서 읽는다
             applied = not after or c.execute("SELECT 1 FROM user_event WHERE event_id = %s", (after,)).fetchone() is not None
-            watch = [r[0] for r in c.execute("SELECT symbol FROM user_watch WHERE user_id = %s ORDER BY added_ts, symbol", (user,))]
+            if basis == "recent":
+                base = [r[0] for r in c.execute("""SELECT symbol FROM user_event WHERE user_id = %s AND type = 'view' AND recv_ts > %s
+                                                   GROUP BY symbol ORDER BY max(recv_ts) DESC, symbol LIMIT %s""", (user, since, RECENT_N))]
+            else:
+                base = [r[0] for r in c.execute("SELECT symbol FROM user_watch WHERE user_id = %s ORDER BY added_ts, symbol", (user,))]
             seen = [] if include_seen else [r[0] for r in c.execute(
-                "SELECT DISTINCT symbol FROM user_event WHERE user_id = %s AND type = 'view' AND recv_ts > %s",
-                (user, int(time.time() * 1000) - SEEN_MS))]
-        r = self.worker("/recommend", symbols=",".join(watch), exclude=",".join(seen), k=k, at=at) if watch else \
+                "SELECT DISTINCT symbol FROM user_event WHERE user_id = %s AND type = 'view' AND recv_ts > %s", (user, since))]
+        r = self.worker("/recommend", symbols=",".join(base), exclude=",".join(seen), k=k, at=at) if base else \
             {"used": [], "unavailable": [], "candidates": 0, "results": []}
         res = [x | {"because_name": self.names.get(x["because"], "")} for x in self.named(r["results"])]
-        return r | {"applied": applied, "seen": len(set(seen) - set(watch)), "results": res,
-                    "watch": self.named([{"symbol": s} for s in watch])}
+        named = self.named([{"symbol": s} for s in base])
+        return r | {"applied": applied, "basis": basis, "seen": len(set(seen) - set(base)), "results": res,
+                    "base": named, "watch": named if basis == "watch" else []}
 
     def log(self, user: str) -> dict:
         with self.db() as c:
@@ -354,11 +361,16 @@ def make_handler(api: Api, token: str | None, origins: set[str]):
                     raise Bad("at은 auto, now, close 중 하나")
                 return q.get("at", "auto")
 
+            def basis():
+                if q.get("basis", "watch") not in ("watch", "recent"):
+                    raise Bad("basis는 watch, recent 중 하나")
+                return q.get("basis", "watch")
+
             routes = {"/api/home": lambda: api.home(),
                       "/api/symbols": lambda: api.symbols(q.get("q", "")),
                       "/api/symbol": lambda: api.symbol(q.get("symbol", ""), user(), at()),
                       "/api/similar": lambda: api.similar(q.get("symbol", ""), k(), at()),
-                      "/api/recommend": lambda: api.recommend(user(), k(), q.get("seen") == "1", q.get("after", ""), at()),
+                      "/api/recommend": lambda: api.recommend(user(), k(), q.get("seen") == "1", q.get("after", ""), at(), basis()),
                       "/api/log": lambda: api.log(user())}
             fn = routes.get(u.path)
             return self._run(fn) if fn else self._json(404, {"error": "없는 주소"})

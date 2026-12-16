@@ -13,7 +13,7 @@ const WHY = {
   outside_session: "미국 정규장 밖이거나 개장 후 60분이 지나지 않음", old: "장이 끝나 지금 시세가 아님", too_sparse: "최근 60분 거래가 적음",
   not_in_universe: "평소 거래가 적거나 상장한 지 얼마 안 돼 비교 대상에서 빠짐", no_bars: "최근 시세 없음", no_data: "최근 시세 없음", unknown_symbol: "모르는 종목",
 };
-const TYPE = { view: "조회", watch_add: "관심 추가", watch_remove: "관심 해제", rec_reflected: "추천에 반영됨" };
+const TYPE = { view: "조회", watch_add: "관심 추가", watch_remove: "관심 해제", rec_reflected: "추천이 바뀜" };
 const FROM = { home: "첫 화면", search: "검색", similar: "유사한 종목", recommend: "추천", watchlist: "관심 종목", detail: "종목 화면" };
 const app = $("#app");
 let from = "detail", timer = null, seq = 0;          // seq: 화면이 바뀐 뒤 늦게 온 응답을 버리기 위한 번호
