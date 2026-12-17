@@ -30,7 +30,7 @@ cd vectordb_conference
 python -m venv .venv
 source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r deploy/requirements-server.txt pytest==9.2.0
-docker compose -f docker-compose.exp.yml up -d --wait postgres kafka connect
+docker compose -f docker-compose.exp.yml up -d --wait postgres kafka connect qdrant
 ```
 
 처음 한 번, 과거 데이터를 넣는다:

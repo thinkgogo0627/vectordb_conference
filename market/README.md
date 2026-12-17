@@ -117,3 +117,31 @@ python -m market.api                  # http://localhost:8790  (수집기, bar_b
 - 이벤트 종류: `view`(종목을 열었다), `watch_add`, `watch_remove`, `rec_reflected`(관심 종목을 바꾼 뒤 추천에 반영되기까지 화면이 잰 시간, `meta.ms`).
 - `surface`는 어디서 눌렀는지(검색, 비슷한 종목, 추천 …), `origin`은 사람(`human`)인지 가상 사용자(`sim`)인지다.
 - 로컬에서는 `alpaca_collector`를 켜지 않는다. 키 하나에 연결이 1개라 서버 수집이 끊긴다.
+
+## Qdrant 검색과 동기화
+
+유사 종목과 관심·최근 조회 추천은 Qdrant의 Euclid 정확 검색을 사용한다. 같은 기초자산 접기와
+관심 종목별 추천 상한을 유지하기 위해 전체 후보의 거리를 가져와 기존 워커에서 정렬·필터링한다.
+종목 목록, 기준 시각 또는 벡터 지문이 워커와 다르면 해당 요청은 NumPy로 처리한다.
+연결 장애 시 3초 동안 NumPy를 사용하고 다음 요청에서 다시 시도한다.
+워커의 `/status`에서 `stats.search_qdrant`, `search_numpy`, `search_fallback_*` 누계를 확인할 수 있다.
+
+`market.dev`는 동기화 프로세스까지 실행한다. Compose가 로컬 .env를 읽지 못하면
+PowerShell에서 먼저 `$env:COMPOSE_DISABLE_ENV_FILE = '1'`을 설정한다.
+
+```bash
+docker compose -f docker-compose.exp.yml up -d qdrant
+python -m market.dev
+```
+
+- 단독 실행 시 `python -m market.vector_worker`와 별도 터미널의 `python -m market.qdrant_sync`를 함께 사용한다.
+  동기화 명령에 `--once`를 붙이면 한 번만 실행한다. `MARKET_SEARCH=numpy`로 dev를 시작하면 복제기와 Qdrant 검색을 끈다.
+- **전용 컬렉션만 사용한다.** `market_now`, `market_close`에서 각 워커 스냅샷에 없는 포인트는 삭제한다.
+  기본 주소는 `http://127.0.0.1:6333`이고 `MARKET_QDRANT_URL`로 바꾼다. 복제기는 한 개만 실행한다.
+- 1초마다 변경 번호를 확인한다. 같은 분의 정정도 포함한다. 초기화 전이나 마감 자료가 없을 때는 해당 컬렉션을 건드리지 않는다.
+  준비된 스냅샷의 유효 종목이 0개가 되면 그 컬렉션을 비운다.
+- 변경된 포인트를 256개씩 쓰고 빠진 ID를 삭제한다. 여러 배치는 하나의 트랜잭션이 아니며 중간 변경 이력은 보존하지 않는다.
+  실패 시 1~30초 간격으로 재시도한다. 시작, 워커 재시작, 쓰기 실패 후 또는 10분마다 저장된 값과 다시 대조한다.
+- 중단은 복제기를 종료한 뒤 `docker compose -f docker-compose.exp.yml stop qdrant`로 한다. 데이터는 이름 있는 볼륨에 남는다.
+- 실제 Qdrant 테스트는 로컬 테스트 인스턴스의 포트를 `MARKET_TEST_QDRANT_PORT`에 지정하고
+  `python -m pytest -q tests/test_market_qdrant.py`를 실행한다. 임의 이름의 테스트 컬렉션만 생성하고 정리한다.

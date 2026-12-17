@@ -17,9 +17,15 @@ MODULES = ["upbit_collector", "bar_builder", "session_worker", "vector_worker", 
 def main() -> None:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     ps = {m: subprocess.Popen([sys.executable, "-m", f"market.{m}"], env=env) for m in MODULES}
+    sync = None
+    if env.get("MARKET_SEARCH", "qdrant") == "qdrant":
+        sync = subprocess.Popen([sys.executable, "-m", "market.qdrant_sync"], env=env)
     print("[dev] 화면: http://localhost:8790  (첫 목록이 나오기까지 1~2분). 끄기: Ctrl+C", flush=True)
     try:
         while True:
+            if sync is not None and sync.poll() is not None:
+                print("[dev] Qdrant 동기화 종료. 최신 데이터가 없으면 NumPy로 검색합니다.", flush=True)
+                sync = None
             dead = [m for m, p in ps.items() if p.poll() is not None]
             if dead:
                 print(f"[dev] {', '.join(dead)}가 꺼져서 모두 끈다. 위의 오류를 확인한다.", flush=True)
@@ -27,6 +33,9 @@ def main() -> None:
             time.sleep(1)
     except KeyboardInterrupt:
         pass
+    if sync is not None:
+        sync.terminate()
+        sync.wait()
     for p in ps.values():
         if p.poll() is None:
             p.terminate()

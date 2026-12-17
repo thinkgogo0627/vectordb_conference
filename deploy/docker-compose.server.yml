@@ -11,6 +11,15 @@
 name: market
 
 services:
+  qdrant:
+    profiles: ["shadow"]
+    image: qdrant/qdrant:v1.17.0
+    ports: ["127.0.0.1:6333:6333"]
+    volumes: [qdrantdata:/qdrant/storage]
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    restart: unless-stopped
+
   postgres:
     image: postgres:16
     command: >
@@ -80,4 +89,5 @@ services:
       retries: 60
 
 volumes:
+  qdrantdata:
   pgdata:
