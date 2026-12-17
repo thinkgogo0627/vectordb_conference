@@ -23,10 +23,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -39,6 +42,7 @@ from . import pairs
 from .cdc import TOPIC
 from .features import DIM, MIN, WIN_MIN, Ref, state_vector, us_session_ms
 from .store import Store
+from .qdrant_store import QdrantStore
 
 KEEP_MIN = 80
 SETTLE_S = 1.0
@@ -52,8 +56,12 @@ def _ms(ts) -> int:
 
 
 class Worker:
-    def __init__(self, store: Store | None = None):
+    def __init__(self, store: Store | None = None, search: QdrantStore | None = None):
+        self.search = search
+        self.retry_search_at = 0.0
         self.lock = threading.Lock()
+        self.worker_id = str(uuid.uuid4())
+        self.versions = {"now": 0, "close": 0}
         self.store = store if store is not None else Store()
         self.refs: dict[tuple[str, str], Ref] = {}
         self.cls: dict[tuple[str, str], str] = {}
@@ -156,6 +164,7 @@ class Worker:
                             computed_t={"upbit": t, "alpaca": t}, reasons=reasons)
         with self.lock:
             self.close = v
+            self.versions["close"] += 1
 
     def watch_close(self) -> None:
         """시작할 때 장이 닫혀 있거나, 열려 있다가 닫히면 마지막 장 시점을 다시 만든다."""
@@ -266,6 +275,7 @@ class Worker:
             self.dirty -= set(keys)
             self.keys = list(self.index)
             self.mat = np.stack([self.index[k][0] for k in self.keys]) if self.keys else np.zeros((0, DIM), np.float32)
+            self.versions["now"] += 1
             done = [p for p in self.pending_lat if p[0] == s]
             self.pending_lat = [p for p in self.pending_lat if p[0] != s]
             for _, rv, bt in done:
@@ -287,59 +297,84 @@ class Worker:
                 "as_of": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat(),
                 "indexed_s_ago": round((now - built) / 1000, 1)}
 
+    def _search_view(self, at, symbols):
+        # 네트워크 대기 중 CDC를 막지 않는다. mat, keys와 각 벡터는 갱신 시 교체한다.
+        with self.lock:
+            v = self._view(self._pick(at, symbols))
+            frozen = SimpleNamespace(at=v.at, keys=v.keys, mat=v.mat, index=v.index.copy(),
+                                     computed_t=v.computed_t.copy(), reasons=v.reasons.copy())
+            return frozen, self._when(v)
+
+    def _distances(self, v, idx, queries):
+        if self.search is not None and len(idx) and time.monotonic() >= self.retry_search_at:
+            try:
+                scores = self.search.distances(v, idx, queries)
+            except (OSError, HTTPException, KeyError, ValueError, TypeError) as error:
+                with self.lock:
+                    self.stats["search_fallback_" + type(error).__name__] += 1
+                    if isinstance(error, (OSError, HTTPException)):
+                        self.retry_search_at = time.monotonic() + 3
+            else:
+                with self.lock:
+                    self.stats["search_qdrant"] += 1
+                return scores
+        with self.lock:
+            self.stats["search_numpy"] += 1
+        q = np.stack([v.index[key][0] for key in queries])
+        return np.linalg.norm(v.mat[idx][:, None, :] - q[None, :, :], axis=2)
+
     # ---------- 검색 (기능 1) ----------
     def similar(self, symbol: str, k: int, scope: str, include_stale: bool, fold: bool = True,
                 at: str = "now") -> dict:
         """가까운 순 top-k. fold면 같은 기초자산을 접는다:
         - 질의와 같은 기초자산(BTC → IBIT)은 결과에서 빼고 same_underlying에 따로 둔다.
         - 결과끼리 같은 기초자산이면(IBIT, FBTC) 먼저 나온 것 하나만 남기고 나머지는 그 항목의 same_underlying에 넣는다."""
-        with self.lock:
-            v = self._view(self._pick(at, [symbol]))
-            key = next((kk for kk in v.keys if kk[1] == symbol), None)
-            if key is None:
-                src = next((kk for kk in self.refs if kk[1] == symbol), None)
-                return self._when(v) | {"symbol": symbol, "error": "벡터 없음",
-                        "reason": v.reasons.get(src, "unknown_symbol" if src is None else "no_data")}
-            q, tq, built_q, info_q = v.index[key]
-            fresh_t = dict(v.computed_t)
-            mask = np.ones(len(v.keys), bool)
-            for i, kk in enumerate(v.keys):
-                vec_t = v.index[kk][1]
-                if kk == key or (scope != "all" and self.cls[kk] != scope):
-                    mask[i] = False
-                elif not include_stale and vec_t < fresh_t.get(kk[0], vec_t):
-                    mask[i] = False
-            idx = np.flatnonzero(mask)
-            d = np.linalg.norm(v.mat[idx] - q, axis=1)
-            o = np.argsort(d)
-            now = int(time.time() * 1000)
+        v, when = self._search_view(at, [symbol])
+        key = next((kk for kk in v.keys if kk[1] == symbol), None)
+        if key is None:
+            src = next((kk for kk in self.refs if kk[1] == symbol), None)
+            return when | {"symbol": symbol, "error": "벡터 없음",
+                    "reason": v.reasons.get(src, "unknown_symbol" if src is None else "no_data")}
+        _, tq, built_q, _ = v.index[key]
+        fresh_t = dict(v.computed_t)
+        mask = np.ones(len(v.keys), bool)
+        for i, kk in enumerate(v.keys):
+            vec_t = v.index[kk][1]
+            if kk == key or (scope != "all" and self.cls[kk] != scope):
+                mask[i] = False
+            elif not include_stale and vec_t < fresh_t.get(kk[0], vec_t):
+                mask[i] = False
+        idx = np.flatnonzero(mask)
+        d = self._distances(v, idx, [key])[:, 0]
+        o = np.argsort(d)
+        now = int(time.time() * 1000)
 
-            def item(i, dd):
-                return self._item(v, v.keys[i], dd, now)
+        def item(i, dd):
+            return self._item(v, v.keys[i], dd, now)
 
-            res, same_q, kept = [], [], []                       # kept: (key, 결과 항목)
-            for j in o:
-                i, dd = idx[j], d[j]
-                kk = v.keys[i]
-                if fold and self.same(key, kk):
-                    c = self.pairs[key][kk]
-                    same_q.append(item(i, dd) | {"corr": None if c is None else round(c, 3)})
+        res, same_q, kept = [], [], []                       # kept: (key, 결과 항목)
+        for j in o:
+            i, dd = idx[j], d[j]
+            kk = v.keys[i]
+            if fold and self.same(key, kk):
+                c = self.pairs[key][kk]
+                same_q.append(item(i, dd) | {"corr": None if c is None else round(c, 3)})
+                continue
+            if fold:
+                host = next((x for x in kept if self.same(x[0], kk)), None)
+                if host is not None:
+                    host[1]["same_underlying"].append(kk[1])
                     continue
-                if fold:
-                    host = next((x for x in kept if self.same(x[0], kk)), None)
-                    if host is not None:
-                        host[1]["same_underlying"].append(kk[1])
-                        continue
-                if len(res) >= k:
-                    if not fold:
-                        break
-                    continue                                     # 접을 것만 더 찾는다 (질의와 같은 기초자산)
-                it = item(i, dd) | self._usual(key, kk) | ({"same_underlying": []} if fold else {})
-                res.append(it)
-                kept.append((kk, it))
-            return self._when(v) | {"symbol": symbol, "as_of": datetime.fromtimestamp(tq / 1000, timezone.utc).isoformat(),
-                    "indexed_s_ago": round((now - built_q) / 1000, 1), "candidates": int(len(idx)),
-                    "same_underlying": same_q, "results": res}
+            if len(res) >= k:
+                if not fold:
+                    break
+                continue                                     # 접을 것만 더 찾는다 (질의와 같은 기초자산)
+            it = item(i, dd) | self._usual(key, kk) | ({"same_underlying": []} if fold else {})
+            res.append(it)
+            kept.append((kk, it))
+        return when | {"symbol": symbol, "as_of": datetime.fromtimestamp(tq / 1000, timezone.utc).isoformat(),
+                "indexed_s_ago": round((now - built_q) / 1000, 1), "candidates": int(len(idx)),
+                "same_underlying": same_q, "results": res}
 
     # ---------- 추천 (기능 3 (a)) ----------
     def recommend(self, symbols: list[str], exclude: set[str], k: int, scope: str = "all",
@@ -348,51 +383,49 @@ class Worker:
         - 관심 종목, 그와 같은 기초자산, exclude(이미 본 종목)는 뺀다. 결과끼리 같은 기초자산이면 접는다 (기능 1과 같다).
         - 한 관심 종목이 결과를 다 차지하지 않게, 관심 종목마다 ceil(k / 관심 종목 수) + 1개까지만 넣는다.
         - 지금 벡터가 없는 관심 종목(장 마감, 거래 부족)은 unavailable에 이유와 함께 돌려준다."""
-        with self.lock:
-            v = self._view(self._pick(at, symbols))
-            newest = max(v.computed_t.values(), default=0)
+        v, when = self._search_view(at, symbols)
+        newest = max(v.computed_t.values(), default=0)
 
-            def is_now(kk):
-                t = v.index[kk][1]
-                return t >= v.computed_t.get(kk[0], t) and t >= newest - OLD_MS
+        def is_now(kk):
+            t = v.index[kk][1]
+            return t >= v.computed_t.get(kk[0], t) and t >= newest - OLD_MS
 
-            ref_of = {kk[1]: kk for kk in self.refs}
-            watch = [ref_of[s] for s in dict.fromkeys(symbols) if s in ref_of]
-            used = [kk for kk in watch if kk in v.index and is_now(kk)]
-            unavailable = [{"symbol": kk[1], "reason": "old" if kk in v.index else self._reason(v, kk)}
-                           for kk in watch if kk not in used]
-            unavailable += [{"symbol": s, "reason": "unknown_symbol"} for s in dict.fromkeys(symbols) if s not in ref_of]
-            out = self._when(v) | {"used": [kk[1] for kk in used], "unavailable": unavailable, "candidates": 0, "results": []}
-            if not used:
-                return out
-            wset = set(watch)
-            idx = [i for i, kk in enumerate(v.keys)
-                   if kk not in wset and kk[1] not in exclude and (scope == "all" or self.cls[kk] == scope)
-                   and is_now(kk) and not any(self.same(w, kk) for w in watch)]
-            out["candidates"] = len(idx)
-            if not idx:
-                return out
-            Q = np.stack([v.index[kk][0] for kk in used])
-            D = np.linalg.norm(v.mat[idx][:, None, :] - Q[None, :, :], axis=2)      # (후보, 관심 종목)
-            best = D.argmin(axis=1)
-            dist = D.min(axis=1)
-            cap = -(-k // len(used)) + 1
-            n_by = defaultdict(int)
-            now = int(time.time() * 1000)
-            kept = []
-            for j in np.argsort(dist):
-                kk = v.keys[idx[j]]
-                host = next((x for x in kept if self.same(x[0], kk)), None)
-                if host is not None:
-                    host[1]["same_underlying"].append(kk[1])
-                    continue
-                if len(out["results"]) >= k or n_by[best[j]] >= cap:
-                    continue
-                n_by[best[j]] += 1
-                it = self._item(v, kk, dist[j], now) | self._usual(used[best[j]], kk) | {"because": used[best[j]][1], "same_underlying": []}
-                out["results"].append(it)
-                kept.append((kk, it))
+        ref_of = {kk[1]: kk for kk in self.refs}
+        watch = [ref_of[s] for s in dict.fromkeys(symbols) if s in ref_of]
+        used = [kk for kk in watch if kk in v.index and is_now(kk)]
+        unavailable = [{"symbol": kk[1], "reason": "old" if kk in v.index else self._reason(v, kk)}
+                       for kk in watch if kk not in used]
+        unavailable += [{"symbol": s, "reason": "unknown_symbol"} for s in dict.fromkeys(symbols) if s not in ref_of]
+        out = when | {"used": [kk[1] for kk in used], "unavailable": unavailable, "candidates": 0, "results": []}
+        if not used:
             return out
+        wset = set(watch)
+        idx = [i for i, kk in enumerate(v.keys)
+               if kk not in wset and kk[1] not in exclude and (scope == "all" or self.cls[kk] == scope)
+               and is_now(kk) and not any(self.same(w, kk) for w in watch)]
+        out["candidates"] = len(idx)
+        if not idx:
+            return out
+        D = self._distances(v, idx, used)
+        best = D.argmin(axis=1)
+        dist = D.min(axis=1)
+        cap = -(-k // len(used)) + 1
+        n_by = defaultdict(int)
+        now = int(time.time() * 1000)
+        kept = []
+        for j in np.argsort(dist):
+            kk = v.keys[idx[j]]
+            host = next((x for x in kept if self.same(x[0], kk)), None)
+            if host is not None:
+                host[1]["same_underlying"].append(kk[1])
+                continue
+            if len(out["results"]) >= k or n_by[best[j]] >= cap:
+                continue
+            n_by[best[j]] += 1
+            it = self._item(v, kk, dist[j], now) | self._usual(used[best[j]], kk) | {"because": used[best[j]][1], "same_underlying": []}
+            out["results"].append(it)
+            kept.append((kk, it))
+        return out
 
     def _reason(self, v: SimpleNamespace, kk: tuple[str, str]) -> str:
         return v.reasons.get(kk, "no_data") if self.refs[kk].in_universe else "not_in_universe"
@@ -425,6 +458,24 @@ class Worker:
                         out[kk[1]] = round(info["close"] / info["c0"] - 1, 6)
             return self._when(now) | {"items": out}
 
+    def vector_versions(self) -> dict:
+        with self.lock:
+            return {"worker_id": self.worker_id, "versions": self.versions.copy()}
+
+    def snapshot(self, at: str) -> dict:
+        # 교체만 하는 벡터 참조를 복사한다. 리스트 변환과 HTTP 전송은 잠금 밖에서 한다.
+        with self.lock:
+            version = self.versions[at]
+            if not version:
+                return {"ready": False}
+            index = self.index if at == "now" else self.close.index
+            rows = list(index.items())
+        return {"ready": True, "worker_id": self.worker_id, "at": at, "version": version,
+                "count": len(rows), "rows": [
+                    {"source": s, "symbol": sym, "asset_class": self.cls[s, sym],
+                     "as_of_ms": t, "built_at_ms": built, "vector": vec.tolist()}
+                    for (s, sym), (vec, t, built, _) in rows]}
+
     def status(self) -> dict:
         def pct(dq):
             return {"p50_s": round(float(np.percentile(dq, 50)) / 1000, 3), "p95_s": round(float(np.percentile(dq, 95)) / 1000, 3),
@@ -445,7 +496,7 @@ class Worker:
                 "bar_written_to_cdc_arrival": {s: pct(d) for s, d in self.lat_cdc.items()}}
 
 
-def serve(w: Worker, port: int) -> None:
+def serve(w: Worker, port: int) -> ThreadingHTTPServer:
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -466,6 +517,10 @@ def serve(w: Worker, port: int) -> None:
                 body = w.moves()
             elif u.path == "/status":
                 body = w.status()
+            elif u.path == "/internal/vector-version":
+                body = w.vector_versions()
+            elif u.path == "/internal/vector-snapshot" and at in ("now", "close"):
+                body = w.snapshot(at)
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -476,15 +531,19 @@ def serve(w: Worker, port: int) -> None:
             self.end_headers()
             self.wfile.write(data)
 
-    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever, daemon=True).start()
+    server = ThreadingHTTPServer(("127.0.0.1", port), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8780)
     ap.add_argument("--seconds", type=float, default=None)
+    ap.add_argument("--search", choices=("qdrant", "numpy"), default=os.getenv("MARKET_SEARCH", "qdrant"))
+    ap.add_argument("--qdrant", default=C.QDRANT_URL)
     a = ap.parse_args()
-    w = Worker()
+    w = Worker(search=QdrantStore(a.qdrant) if a.search == "qdrant" else None)
     w.load_refs()
     w.load_pairs()
     w.load_usual()

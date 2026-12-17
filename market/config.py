@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KAFKA = os.environ.get("MARKET_KAFKA", "localhost:9092")
+QDRANT_URL = os.environ.get("MARKET_QDRANT_URL", "http://127.0.0.1:6333")
 
 # ① 수집 단계의 출력 (설계 3절). 값 = {"src", "recv_ts"(호스트 epoch ms), "data"(원천 메시지 그대로)}
 T_UPBIT_TRADE = "raw.upbit.trade"
