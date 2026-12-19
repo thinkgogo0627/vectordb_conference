@@ -1,6 +1,6 @@
 # 서버 배포 (AWS EC2 t4g.large, Ubuntu 24.04 Arm, 시드니)
 
-수집기·bar_builder·Postgres·Kafka·Debezium·벡터 워커를 한 서버에서 돈다. 보안 그룹은 SSH(22, 내 IP)만 연다.
+수집기·bar_builder·Postgres·Kafka·Debezium·벡터 워커·Qdrant를 한 서버에서 돈다. 보안 그룹은 SSH(22, 내 IP)만 연다.
 시드니에서 업비트(200)·Alpaca(401, 키 없이 요청)에 닿는 것을 확인했다 (2026-11-26).
 
 ## 1. 코드 받기
@@ -86,6 +86,30 @@ sudo systemctl stop market-tunnel                              # 끄기
 docker compose -f deploy/docker-compose.server.yml exec postgres psql -U exp -d exp -c "SELECT a.name, a.user_id, count(e.*) AS events, count(*) FILTER (WHERE e.type='view') AS views, count(*) FILTER (WHERE e.type='watch_add') AS adds, count(DISTINCT e.symbol) AS symbols FROM app_user a LEFT JOIN user_event e USING (user_id) GROUP BY 1, 2 ORDER BY 3 DESC"
 ```
 
+## 9. Qdrant 검색 (기능 1·3)
+벡터 워커가 만든 벡터를 `qdrant_sync`가 Qdrant에 복제하고, 유사 종목·추천 검색은 Qdrant로 한다.
+워커는 기본으로 `127.0.0.1:6333`의 Qdrant를 쓰므로, 이 절을 하지 않으면 매번 연결에 실패해서 NumPy로 검색한다 (결과는 같다).
+아래 순서대로 한다. 워커를 먼저 재시작해야 복제기가 읽을 `/internal/vector-*` 경로가 생긴다.
+```bash
+git pull
+docker compose -f deploy/docker-compose.server.yml --profile shadow up -d qdrant   # setup.sh는 Qdrant를 켜지 않는다
+curl -s http://127.0.0.1:6333/readyz                                              # "all shards are ready"
+sudo systemctl restart market@vector_worker
+sudo systemctl enable --now market@qdrant_sync
+journalctl -u market@qdrant_sync -n 20 --no-pager      # "now ... total=... upsert=..." 줄이 나오면 복제 중
+```
+- Qdrant는 서버 안(127.0.0.1:6333)에서만 듣는다. 보안 그룹은 그대로 둔다. 데이터는 `qdrantdata` 볼륨에 남는다.
+- Qdrant로 처리한 검색 수 확인. `search_qdrant`가 늘면 Qdrant, `search_numpy`가 늘면 NumPy로 처리한 것이다.
+  매분 벡터가 바뀐 직후 복제가 끝날 때까지 1~2초는 NumPy로 처리한다.
+```bash
+curl -s http://127.0.0.1:8780/status | python3 -c "import json,sys; print({k: v for k, v in json.load(sys.stdin)['stats'].items() if k.startswith('search_')})"
+```
+- 끄기: 복제기와 Qdrant를 **둘 다** 끈다. 그러면 워커가 알아서 NumPy로 검색한다. 복제기만 끄면 Qdrant의 벡터가 낡아서 매번 Qdrant에 물어본 뒤 NumPy로 다시 계산한다.
+```bash
+sudo systemctl disable --now market@qdrant_sync
+docker compose -f deploy/docker-compose.server.yml --profile shadow stop qdrant
+```
+
 ## 머지한 것을 서버에 반영하기
 서버는 `master`를 받는다. 처음 한 번만 `git switch master`를 한다 (전에는 `feat/market-collector`를 받았다).
 ```bash
@@ -96,7 +120,7 @@ sudo systemctl restart market@api                      # PR 설명의 "서버에
 - 되돌리기: `git log --oneline -5`로 이전 커밋을 찾아 `git switch --detach <커밋>` 하고 재시작한다. 다시 최신으로는 `git switch master`.
 
 ## 운영
-- 상태: `systemctl status 'market@*'`, `docker compose -f deploy/docker-compose.server.yml ps`
+- 상태: `systemctl status 'market@*'`, `docker compose -f deploy/docker-compose.server.yml --profile shadow ps`
 - 로그: `journalctl -u market@<이름> -f`
 - 코드 갱신: `git pull && sudo systemctl restart 'market@*'`
 - 서버 시계는 Amazon Time Sync(chrony)로 맞춰진다 (`timedatectl`로 확인). 로컬 PC처럼 시계가 어긋나 CDC가 늦어지는 문제는 없어야 한다.
