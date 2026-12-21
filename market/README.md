@@ -1,6 +1,25 @@
 # market/: 업비트 + 미국 주식 실시간 파이프라인
 
-설계는 [docs/design/market-reco.md](../docs/design/market-reco.md)에 있다. 구현된 것: 수집, 1분봉 정규화, 기능 1(지금 비슷한 종목), 기능 3(관심 종목 추천)의 (a)와 모바일 화면. 기능 2(희귀도)는 아직 없다.
+설계는 [docs/design/market-reco.md](../docs/design/market-reco.md)에 있다. 기능 1은 지금 비슷한 종목을 찾고, 기능 2는 과거 움직임과 비교한다. 기능 3은 관심 종목과 최근 조회 이력으로 추천한다.
+
+## 기능 2 · 희귀도와 과거 사례
+
+화면에서 **과거 사례**를 선택하거나 종목 상세에서 **얼마나 드문가 보기**를 누른다.
+미국 주식과 코인을 나눠 각각 최근 30일 이내의 60분 창을 10분 간격으로 비교한다. 비교에 사용한 실제 기간과 구간 수를 같이 표시한다.
+희귀도는 열 번째 이웃의 거리와 하루 한 번 뽑는 최대 2,000개 표본의 거리 분포로 계산한다.
+기준에 들어온 사례 수와 거리순으로 표시하는 최대 10개 구간은 다를 수 있다.
+
+```bash
+python -m market.rarity build    # bars_1m, symbol_ref 준비 후 전체 재계산
+python -m market.dev             # 별도 희귀도 프로세스 포함
+curl http://127.0.0.1:8781/status
+curl 'http://127.0.0.1:8781/rarity?symbol=KRW-BTC&at=auto'
+```
+
+단독 실행은 `python -m market.rarity`다. 기본 캐시 `data/market/rarity.npz`가 없으면 자동 생성한다.
+10분마다 최근 2시간과 중단 중 밀린 구간을 재계산한다. 더 오래된 정정이나 평소 값 변경은 전체 재계산 후 프로세스를 다시 시작해야 반영된다.
+기능 1·3의 실시간 Qdrant 검색과 분리해 NumPy로 과거 구간 전체를 비교한다.
+배포 순서는 [기능 2 작업 안내 7절](../docs/design/feature2-rarity.md)에 있다.
 
 ## 수집기
 

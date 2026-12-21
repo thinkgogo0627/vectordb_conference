@@ -17,12 +17,16 @@ MODULES = ["upbit_collector", "bar_builder", "session_worker", "vector_worker", 
 def main() -> None:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     ps = {m: subprocess.Popen([sys.executable, "-m", f"market.{m}"], env=env) for m in MODULES}
+    rarity = subprocess.Popen([sys.executable, "-m", "market.rarity"], env=env)
     sync = None
     if env.get("MARKET_SEARCH", "qdrant") == "qdrant":
         sync = subprocess.Popen([sys.executable, "-m", "market.qdrant_sync"], env=env)
     print("[dev] 화면: http://localhost:8790  (첫 목록이 나오기까지 1~2분). 끄기: Ctrl+C", flush=True)
     try:
         while True:
+            if rarity is not None and rarity.poll() is not None:
+                print("[dev] 과거 사례 서비스 종료. 기능 1·3은 계속 실행합니다.", flush=True)
+                rarity = None
             if sync is not None and sync.poll() is not None:
                 print("[dev] Qdrant 동기화 종료. 최신 데이터가 없으면 NumPy로 검색합니다.", flush=True)
                 sync = None
@@ -33,6 +37,9 @@ def main() -> None:
             time.sleep(1)
     except KeyboardInterrupt:
         pass
+    if rarity is not None:
+        rarity.terminate()
+        rarity.wait()
     if sync is not None:
         sync.terminate()
         sync.wait()

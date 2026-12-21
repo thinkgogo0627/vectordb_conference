@@ -458,6 +458,18 @@ class Worker:
                         out[kk[1]] = round(info["close"] / info["c0"] - 1, 6)
             return self._when(now) | {"items": out}
 
+    def vector(self, symbol, at):
+        with self.lock:
+            v = self._view(self._pick(at, [symbol]))
+            key = next((k for k in self.refs if k[1] == symbol), None)
+            meta = self._when(v) | {"symbol": symbol, "asset_class": self.cls.get(key)}
+            if key not in v.index:
+                reason = self._reason(v, key) if key else "unknown_symbol"
+                return meta | {"error": "벡터 없음", "reason": reason}
+            vec, t, _, info = v.index[key]
+            return meta | {"as_of": datetime.fromtimestamp(t / 1000, timezone.utc).isoformat(),
+                           "vector": vec.tolist(), "ret60": info["close"] / info["c0"] - 1}
+
     def vector_versions(self) -> dict:
         with self.lock:
             return {"worker_id": self.worker_id, "versions": self.versions.copy()}
@@ -517,6 +529,8 @@ def serve(w: Worker, port: int) -> ThreadingHTTPServer:
                 body = w.moves()
             elif u.path == "/status":
                 body = w.status()
+            elif u.path == "/vector":
+                body = w.vector(q.get("symbol", ""), at)
             elif u.path == "/internal/vector-version":
                 body = w.vector_versions()
             elif u.path == "/internal/vector-snapshot" and at in ("now", "close"):

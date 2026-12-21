@@ -3,6 +3,7 @@
 // 새 기능을 더할 때: js/feature2.js를 만들고, 아래 ROUTES에 한 줄, index.html의 nav와 script에 한 줄씩 넣는다.
 // [주소 앞부분, 켜 둘 메뉴, 화면 함수]. 위에서부터 처음 맞는 것을 쓴다. me는 화면 번호(common.js의 seq)
 const ROUTES = [
+  ["#/rare", "#/rare", (h, me) => h.startsWith("#/rare/") ? rareDetail(h.slice(7), me) : search(me, true)],
   ["#/s/", "#/", (h, me) => detail(decodeURIComponent(h.slice(4)), me)],
   ["#/rec", "#/rec", (h, me) => rec(me)],
   ["#/log", "#/log", (h, me) => log(me)],
