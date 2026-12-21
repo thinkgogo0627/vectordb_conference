@@ -104,11 +104,45 @@ journalctl -u market@qdrant_sync -n 20 --no-pager      # "now ... total=... upse
 ```bash
 curl -s http://127.0.0.1:8780/status | python3 -c "import json,sys; print({k: v for k, v in json.load(sys.stdin)['stats'].items() if k.startswith('search_')})"
 ```
-- 끄기: 복제기와 Qdrant를 **둘 다** 끈다. 그러면 워커가 알아서 NumPy로 검색한다. 복제기만 끄면 Qdrant의 벡터가 낡아서 매번 Qdrant에 물어본 뒤 NumPy로 다시 계산한다.
+- 기능 2를 운영 중이면 Qdrant는 계속 켜 둔다. 아래 중단 절차는 기능 2를 사용하지 않을 때만 적용한다. 기능 1·3은 NumPy로 전환된다.
 ```bash
 sudo systemctl disable --now market@qdrant_sync
 docker compose -f deploy/docker-compose.server.yml --profile shadow stop qdrant
 ```
+
+## 10. 과거 사례 검색 (기능 2)
+
+9절의 Qdrant를 그대로 쓴다. 추가 패키지나 별도 컨테이너는 필요 없다. 아래는 최초 배포 또는 기존 NumPy 버전에서 한 번만 실행한다.
+미국 장이 닫힌 시간에 디스크와 메모리 여유를 보고 시작한다. `nice`는 빌드 프로세스에만 적용되며 Qdrant의 인덱스 구축 자원은 별도다.
+서비스와 일회성 작업 중 하나만 실행한다. 작업 대상은 `market_history_crypto`, `market_history_us`이며 입력에 없는 과거 포인트는 정리한다.
+
+```bash
+cd ~/vectordb_conference
+curl -fsS http://127.0.0.1:6333/readyz
+df -h /
+free -h
+sudo systemctl stop market@rarity
+if [ -s data/market/rarity.npz ]; then
+  nice -n 19 .venv/bin/python -m market.rarity migrate
+else
+  nice -n 19 .venv/bin/python -m market.rarity build
+fi
+```
+
+이관은 이전 파일을 그대로 남기고 표본 거리를 Qdrant에서 다시 계산한다. 파일이 오래됐거나 평소 값이 바뀌었다면 `build`를 사용한다.
+위 작업이 성공하고 자산별 구간 수가 로그에 나온 뒤 실행한다. 첫 배포에서만 새 API 경로를 위해 워커와 API를 재시작한다.
+
+```bash
+sudo systemctl restart market@vector_worker market@api
+sudo systemctl enable --now market@rarity
+sudo systemctl set-property market@rarity MemoryMax=1G
+journalctl -u market@rarity -n 20 --no-pager
+curl -fsS http://127.0.0.1:8781/status | python3 -m json.tool
+curl -fsS 'http://127.0.0.1:8781/rarity?symbol=KRW-BTC&at=auto' | python3 -m json.tool
+```
+
+`backend`는 `qdrant`, `refresh_failed`는 false인지 확인한다. `history`의 각 자산에 `windows`와 `samples`가 있어야 희귀도를 계산할 수 있다.
+상태 파일에는 벡터가 없다. Qdrant 볼륨을 잃으면 PostgreSQL에서 재구축한다. 서비스 메모리 상한은 Qdrant 컨테이너에 적용되지 않는다.
 
 ## 머지한 것을 서버에 반영하기
 서버는 `master`를 받는다. 처음 한 번만 `git switch master`를 한다 (전에는 `feat/market-collector`를 받았다).

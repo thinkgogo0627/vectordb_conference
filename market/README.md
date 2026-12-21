@@ -6,20 +6,25 @@
 
 화면에서 **과거 사례**를 선택하거나 종목 상세에서 **얼마나 드문가 보기**를 누른다.
 미국 주식과 코인을 나눠 각각 최근 30일 이내의 60분 창을 10분 간격으로 비교한다. 비교에 사용한 실제 기간과 구간 수를 같이 표시한다.
-희귀도는 열 번째 이웃의 거리와 하루 한 번 뽑는 최대 2,000개 표본의 거리 분포로 계산한다.
+과거 벡터는 같은 Qdrant 서버의 `market_history_crypto`, `market_history_us`에 보관한다.
+희귀도는 열 번째 이웃의 거리와 하루 한 번 뽑는 최대 2,000개 표본의 거리 분포로 추정한다.
 기준에 들어온 사례 수와 거리순으로 표시하는 최대 10개 구간은 다를 수 있다.
 
 ```bash
-python -m market.rarity build    # bars_1m, symbol_ref 준비 후 전체 재계산
+docker compose -f docker-compose.exp.yml --profile shadow up -d qdrant
+python -m market.rarity build    # 최초 구축. 이전 버전의 rarity.npz가 있으면 대신 python -m market.rarity migrate
 python -m market.dev             # 별도 희귀도 프로세스 포함
 curl http://127.0.0.1:8781/status
 curl 'http://127.0.0.1:8781/rarity?symbol=KRW-BTC&at=auto'
 ```
 
-단독 실행은 `python -m market.rarity`다. 기본 캐시 `data/market/rarity.npz`가 없으면 자동 생성한다.
+단독 실행은 `python -m market.rarity`다. `data/market/rarity-state.json`에는 종목 목록, 시각별 개수, 표본 거리와 갱신 시각만 둔다.
+상태 파일이 없으면 PostgreSQL에서 자동 구축한다. 기존 파일 이관은 첫 기동 전에 한다. `build`와 `migrate`는 전용 컬렉션을 다시 채우므로 서비스와 동시에 실행하지 않는다.
 10분마다 최근 2시간과 중단 중 밀린 구간을 재계산한다. 더 오래된 정정이나 평소 값 변경은 전체 재계산 후 프로세스를 다시 시작해야 반영된다.
-기능 1·3의 실시간 Qdrant 검색과 분리해 NumPy로 과거 구간 전체를 비교한다.
-배포 순서는 [기능 2 작업 안내 7절](../docs/design/feature2-rarity.md)에 있다.
+시각 필터로 겹치는 창을 제외한 뒤 Qdrant에서 먼저 256개를 조회한다. HNSW를 사용할 수 있으며 근사 검색에서는 일부 이웃이 빠질 수 있다.
+같은 종목의 시간 중복을 제외하고 201개가 확인되면 ‘200번 넘게’로 표시한다. 그보다 적으면 Qdrant 정확 검색으로 바꾸고 필요할 때만 후보 수를 늘린다.
+차트에 쓸 벡터는 표시할 사례와 그 다음 구간만 별도로 읽는다. Qdrant가 중단되면 과거 사례 조회도 중단된다.
+서버 반영은 [배포 안내 10절](../deploy/README.md)을 따른다.
 
 ## 수집기
 

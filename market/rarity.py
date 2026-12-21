@@ -7,8 +7,10 @@ import logging
 import os
 import threading
 import time
+import uuid
 from bisect import bisect_left
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -18,82 +20,21 @@ import numpy as np
 import psycopg
 
 from .config import ROOT
-from .features import DIM, MIN, NB, P_CLIP, Ref, state_vector
+from .features import MIN, NB, P_CLIP, Ref, state_vector
+from .qdrant_store import revision
+from .rarity_store import COUNT_MAX, HOUR, STEP, WindowStore, time_range, window_id
 from .store import DSN
 
-DAYS, STEP, HOUR = 30, 10 * MIN, 60 * MIN
+DAYS = 30
 DAY = 24 * HOUR
-CASES, K_BASE, COUNT_MAX = 10, 10, 200
-CACHE = ROOT / "data/market/rarity.npz"
+STATE = ROOT / "data/market/rarity-state.json"
+LEGACY = ROOT / "data/market/rarity.npz"
 WORKER = os.environ.get("MARKET_WORKER_URL", "http://127.0.0.1:8780")
 SOURCES = {"crypto": "upbit", "us_equity": "alpaca"}
 
 
 def utc(ms):
     return datetime.fromtimestamp(int(ms) / 1000, timezone.utc)
-
-
-def distances(X, n2, q):
-    # 짧은 벡터의 전수조사에 BLAS가 여러 코어를 점유하지 않게 한다.
-    d = np.einsum("ij,j->i", X, q)
-    d *= -2
-    d += n2
-    d += q @ q
-    return np.sqrt(np.maximum(d, 0, out=d), out=d)
-
-
-def build_base(X, n2, T, n=2000, seed=0):
-    if len(T) <= K_BASE:
-        return np.empty(0, np.float32)
-    sample = np.random.default_rng(seed).choice(len(T), min(n, len(T)), replace=False)
-    out = []
-    for i in sample:
-        d = distances(X, n2, X[i])
-        d[np.abs(T - T[i]) <= HOUR] = np.inf
-        d.partition(K_BASE - 1)
-        if np.isfinite(d[K_BASE - 1]):
-            out.append(d[K_BASE - 1])
-    return np.sort(np.asarray(out, np.float32))
-
-
-def rarity(X, n2, T, S, q, tq, base):
-    # 모든 종목에서 현재 창과 겹치는 시간 및 미래를 제외한다.
-    eligible = (T <= tq - HOUR) & (T >= tq - DAYS * DAY)
-    n = int(eligible.sum())
-    if n < K_BASE or not len(base):
-        return {"error": "비교할 과거 구간이 부족합니다", "reason": "short_history"}
-    d = distances(X, n2, q)
-    d[~eligible] = np.inf
-    d10 = float(np.partition(d, K_BASE - 1)[K_BASE - 1])
-    limit = float(np.quantile(base, .95))
-    top = float(np.mean(base >= d10))
-    # 기준 안의 사례가 0개여도 가장 가까운 10개는 따로 보여 준다.
-    # 겹친 창 때문에 10개를 못 채우면 탐색 범위를 늘린다.
-    size = min(n, 256)
-    while True:
-        near = np.argpartition(d, size - 1)[:size]
-        groups, cases, count = {}, [], 0
-        for i in near[np.lexsort((T[near], S[near], d[near]))]:
-            within = float(d[i]) <= limit
-            if not within and len(cases) == CASES:
-                break
-            times = groups.setdefault(int(S[i]), [])
-            if any(abs(int(T[i]) - t) <= HOUR for t in times):
-                continue
-            times.append(int(T[i]))
-            count += int(within)
-            if len(cases) < CASES:
-                cases.append((int(i), float(d[i])))
-            if count > COUNT_MAX:
-                break
-        if size == n or count > COUNT_MAX or (len(cases) == CASES and float(d[near].max()) > limit):
-            break
-        size = min(n, size * 2)
-    times = T[eligible]
-    return {"top": top, "d10": d10, "limit": limit, "count": min(count, COUNT_MAX),
-            "more": count > COUNT_MAX, "cases": cases,
-            "history": {"from": utc(times.min() - HOUR).isoformat(),
-                        "to": utc(times.max()).isoformat(), "windows": n}}
 
 
 def windows(bars, ref, asset, first, end):
@@ -115,40 +56,112 @@ def windows(bars, ref, asset, first, end):
 
 @dataclass
 class History:
+    asset: str
     symbols: list[str]
-    X: np.ndarray
-    T: np.ndarray
-    S: np.ndarray
-    returns: np.ndarray
+    counts: dict[int, int]
     end: int
-    base: np.ndarray
+    base: list[float]
     base_day: int
-    n2: np.ndarray = field(init=False)
-
-    def __post_init__(self):
-        self.n2 = np.einsum("ij,ij->i", self.X, self.X)
 
     def describe(self):
-        return {"windows": len(self.T), "samples": len(self.base), "end": utc(self.end).isoformat(),
-                "from": utc(self.T.min() - HOUR).isoformat() if len(self.T) else None,
-                "to": utc(self.T.max()).isoformat() if len(self.T) else None}
+        return {"collection": "market_" + WindowStore(self.asset).name,
+                "windows": sum(self.counts.values()), "samples": len(self.base), "end": utc(self.end).isoformat(),
+                "from": utc(min(self.counts) - HOUR).isoformat() if self.counts else None,
+                "to": utc(max(self.counts)).isoformat() if self.counts else None}
 
     def compare(self, current):
-        q = np.asarray(current["vector"], np.float32)
         tq = int(datetime.fromisoformat(current["as_of"]).timestamp() * 1000)
-        result = rarity(self.X, self.n2, self.T, self.S, q, tq, self.base)
-        if "error" in result:
-            return result
+        start, stop = max(tq, self.end) - DAYS * DAY, min(tq - HOUR, self.end)
+        times = [t for t in self.counts if start <= t <= stop]
+        short = {"error": "비교할 과거 구간이 부족합니다", "reason": "short_history"}
+        if not self.base or not times:
+            return short
+        db = WindowStore(self.asset)
+        limit = float(np.quantile(self.base, .95))
+        for _ in range(2):
+            result = db.nearest(current["vector"], start, stop, limit)
+            if result is None:
+                return short
+            d10, count, hits, exact = result
+            rows = db.details(hits)
+            # 정정이 두 조회 사이에 들어오면 거리와 차트가 같은 버전이 되도록 다시 읽는다.
+            if all(h["id"] in rows and rows[h["id"]]["payload"]["revision"] == h["payload"]["revision"]
+                   for h in hits):
+                break
+        else:
+            raise RuntimeError("과거 사례 갱신 중")
+        top = (len(self.base) - bisect_left(self.base, d10)) / len(self.base)
         cases = []
-        for i, distance in result["cases"]:
-            t, s = int(self.T[i]), int(self.S[i])
-            after = np.flatnonzero((self.T == t + HOUR) & (self.S == s))
-            following = float(self.returns[after[0]]) if len(after) and t + HOUR <= tq else None
-            cases.append({"symbol": self.symbols[s], "asset_class": current["asset_class"],
-                          "as_of": utc(t).isoformat(), "distance": round(distance, 4),
-                          "within": distance <= result["limit"], "ret60": float(self.returns[i]),
-                          "path": (self.X[i, :NB] * P_CLIP).tolist(), "next_ret60": following})
-        return result | {"cases": cases, "path": (q[:NB] * P_CLIP).tolist()}
+        for hit in hits:
+            p = hit["payload"]
+            t, symbol = p["end_ms"], p["symbol"]
+            row = rows[hit["id"]]
+            after = rows.get(window_id(symbol, t + HOUR))
+            following = after["payload"]["ret60"] if after and t + HOUR <= tq else None
+            cases.append({"symbol": symbol, "asset_class": self.asset, "as_of": utc(t).isoformat(),
+                          "distance": round(hit["score"], 4), "within": hit["score"] <= limit,
+                          "ret60": row["payload"]["ret60"], "path": path(row["vector"]), "next_ret60": following})
+        return {"top": top, "d10": d10, "limit": limit, "count": min(count, COUNT_MAX), "exact": exact,
+                "more": count > COUNT_MAX, "cases": cases, "path": path(current["vector"]),
+                "history": {"from": utc(min(times) - HOUR).isoformat(), "to": utc(max(times)).isoformat(),
+                            "windows": sum(self.counts[t] for t in times)}}
+
+
+def path(vector):
+    return [v * P_CLIP for v in vector[:NB]]
+
+
+class HistoryMismatch(RuntimeError):
+    pass
+
+
+def upload(db, asset, symbols, end, records, old=None, first=None):
+    """전체 구축은 새로 쓴 포인트를 표시한 후 이전 잔여분을 정리한다."""
+    cutoff = end - DAYS * DAY
+    counts = Counter()
+    existing = {}
+    run = uuid.uuid4().hex
+    if old:
+        existing = db.recent(first)
+        counts.update({t: n for t, n in old.counts.items() if cutoff <= t < first})
+    batch = []
+    written = 0
+    for symbol, t, vec, ret in records:
+        counts[t] += 1
+        pid = window_id(symbol, t)
+        token = revision(vec, t) + ":" + str(float(np.float32(ret)))
+        if existing.pop(pid, None) == token:
+            continue
+        batch.append({"id": pid, "vector": vec.tolist(),
+                      "payload": {"symbol": symbol, "end_ms": t, "ret60": float(ret),
+                                  "revision": token, "run": run}})
+        if len(batch) >= 512:
+            db.write(batch)
+            written += len(batch)
+            batch.clear()
+            if written % 51200 == 0:
+                logging.info("%s %d개 적재", asset, written)
+    db.write(batch, list(existing))
+    if old:
+        db.delete_filter({"must": [time_range(lt=cutoff)]})
+    elif db.count() > sum(counts.values()):
+        db.delete_filter({"must_not": [{"key": "run", "match": {"value": run}}]})
+    if db.count() != sum(counts.values()):
+        raise HistoryMismatch(f"{asset} 과거 구간 수 불일치")
+    day = end // DAY
+    base = old.base if old and old.base_day == day and old.base else db.baseline()
+    return History(asset, symbols, dict(counts), end, base, day)
+
+
+def records_from_db(conn, source, asset, refs, first, end):
+    for symbol, sigma, volumes, fill in refs:
+        rows = conn.execute("""SELECT minute_ts,o,h,l,c,v FROM bars_1m
+                               WHERE source=%s AND symbol=%s AND minute_ts >= %s AND minute_ts < %s""",
+                            (source, symbol, utc(first - HOUR), utc(end)))
+        bars = {int(m.timestamp()) * 1000: values for m, *values in rows}
+        ref = Ref(sigma, np.asarray(volumes), fill, True)
+        for t, vec, ret in windows(bars, ref, asset, first, end):
+            yield symbol, t, vec, ret
 
 
 def refresh(conn, asset, old=None):
@@ -160,69 +173,59 @@ def refresh(conn, asset, old=None):
     refs = conn.execute("""SELECT symbol, sigma5, vref, fill5 FROM symbol_ref
                            WHERE source=%s AND in_universe ORDER BY symbol""", (source,)).fetchall()
     symbols = [r[0] for r in refs]
-    if old and (old.symbols != symbols or end < old.end):
+    if not symbols:
+        raise ValueError(f"{asset} 대상 종목 없음")
+    db = WindowStore(asset)
+    db.prepare()
+    # 휴장·중단 뒤에는 이전 끝 시각부터 따라잡는다. 30일치가 모두 만료된 경우만 새로 시작한다.
+    if old and (old.symbols != symbols or not old.end <= end < old.end + DAYS * DAY):
         old = None
-    cutoff = end - DAYS * DAY
-    first = max(cutoff, old.end - 2 * HOUR) if old else cutoff
-    parts = []
-    for sid, (symbol, sigma, volumes, fill) in enumerate(refs):
-        rows = conn.execute("""SELECT minute_ts,o,h,l,c,v FROM bars_1m
-                               WHERE source=%s AND symbol=%s AND minute_ts >= %s AND minute_ts < %s""",
-                            (source, symbol, utc(first - HOUR), utc(end)))
-        bars = {int(m.timestamp()) * 1000: values for m, *values in rows}
-        ref = Ref(sigma, np.asarray(volumes), fill, True)
-        data = list(windows(bars, ref, asset, first, end))
-        if data:
-            times, vectors, returns = zip(*data)
-            parts.append((np.stack(vectors), np.asarray(times, np.int64),
-                          np.full(len(data), sid, np.int32), np.asarray(returns, np.float32)))
-    keep = np.flatnonzero((old.T >= cutoff) & (old.T < first)) if old else []
-    if not parts and not len(keep):
-        return None
-    if len(keep):
-        # 이전 배열에서 새 배열로 직접 옮겨 30일치 임시 복사본을 만들지 않는다.
-        size = len(keep) + sum(len(p[1]) for p in parts)
-        def merge(index, src):
-            out = np.empty((size, *src.shape[1:]), dtype=src.dtype)
-            np.take(src, keep, axis=0, out=out[:len(keep)], mode="clip")
-            if parts:
-                np.concatenate([p[index] for p in parts], out=out[len(keep):])
-            return out
-        X, T, S, returns = (merge(i, a) for i, a in enumerate((old.X, old.T, old.S, old.returns)))
-    else:
-        X, T, S, returns = (np.concatenate(columns) for columns in zip(*parts))
-    del parts
-    day = end // DAY
-    recalc = old is None or old.base_day != day or not len(old.base)
-    history = History(symbols, X, T, S, returns, end, np.empty(0) if recalc else old.base, day)
-    if recalc:
-        history.base = build_base(X, history.n2, T)
-    return history
+    first = max(end - DAYS * DAY, old.end - 2 * HOUR) if old else end - DAYS * DAY
+    records = records_from_db(conn, source, asset, refs, first, end)
+    try:
+        return upload(db, asset, symbols, end, records, old, first)
+    except HistoryMismatch:
+        # 부분 쓰기 후에는 먼저 같은 구간을 재시도한다. 과거 데이터 자체가 유실된 경우만 재구축한다.
+        if not old:
+            raise
+        logging.warning("%s 구간 수 불일치, DB에서 전체 재구축", asset)
+        records = records_from_db(conn, source, asset, refs, end - DAYS * DAY, end)
+        return upload(db, asset, symbols, end, records)
 
 
-def save(path, histories):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    arrays = {}
-    for asset, h in histories.items():
-        for key in ("symbols", "X", "T", "S", "returns", "end", "base", "base_day"):
-            arrays[asset + "_" + key] = getattr(h, key)
-    tmp = path.with_suffix(f".{os.getpid()}.tmp")
-    with tmp.open("wb") as f:
-        np.savez(f, **arrays)
-    tmp.replace(path)
-
-
-def load(path):
-    out = {}
-    with np.load(path, allow_pickle=False) as data:
+def migrate(source):
+    """이전 버전의 npz를 자산군별로 한 번 읽는다. 기존 거리 표본은 사용하지 않는다."""
+    histories = {}
+    with np.load(source, allow_pickle=False) as data:
         for asset in SOURCES:
             prefix = asset + "_"
-            if prefix + "symbols" in data:
-                fields = {k[len(prefix):]: data[k] for k in data.files if k.startswith(prefix)}
-                fields["symbols"] = fields["symbols"].tolist()
-                for name in ("end", "base_day"):
-                    fields[name] = int(fields[name])
-                out[asset] = History(**fields)
+            if prefix + "symbols" not in data:
+                continue
+            symbols = data[prefix + "symbols"].tolist()
+            end = int(data[prefix + "end"])
+            rows = zip(*(data[prefix + k] for k in ("S", "T", "X", "returns")), strict=True)
+            db = WindowStore(asset)
+            db.prepare()
+            records = ((symbols[int(i)], int(t), vec, float(ret)) for i, t, vec, ret in rows)
+            histories[asset] = upload(db, asset, symbols, end, records)
+            logging.info("%s %s", asset, histories[asset].describe())
+    if not histories:
+        raise ValueError("이관할 과거 데이터가 없습니다")
+    return histories
+
+
+def save(target, histories):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({k: asdict(h) for k, h in histories.items()}, allow_nan=False), encoding="utf-8")
+    tmp.replace(target)
+
+
+def load(target):
+    out = {}
+    for asset, fields in json.loads(target.read_text(encoding="utf-8")).items():
+        fields["counts"] = {int(k): n for k, n in fields["counts"].items()}
+        out[asset] = History(**fields)
     return out
 
 
@@ -234,6 +237,8 @@ def build(previous):
             if h is not None:
                 histories[asset] = h
                 logging.info("%s %s", asset, h.describe())
+    if not histories:
+        raise ValueError("과거 구간을 만들 1분봉이 없습니다")
     return histories
 
 
@@ -245,16 +250,16 @@ class Service:
         self.slots = threading.BoundedSemaphore(3)
 
     def update_loop(self):
-        if CACHE.exists():
+        if STATE.exists():
             try:
-                self.histories = load(CACHE)
-                self.updated = utc(CACHE.stat().st_mtime * 1000).isoformat()
+                self.histories = load(STATE)
+                self.updated = utc(STATE.stat().st_mtime * 1000).isoformat()
             except Exception:
                 logging.exception("과거 파일을 읽지 못해 다시 만듭니다")
         while True:
             try:
                 fresh = build(self.histories)
-                save(CACHE, fresh)
+                save(STATE, fresh)
                 self.histories = fresh
                 self.updated = datetime.now(timezone.utc).isoformat()
                 self.failed = False
@@ -280,7 +285,7 @@ class Service:
         return meta | h.compare(current)
 
     def status(self):
-        return {"updated": self.updated, "refresh_failed": self.failed,
+        return {"backend": "qdrant", "updated": self.updated, "refresh_failed": self.failed,
                 "history": {k: h.describe() for k, h in self.histories.items()}}
 
 
@@ -316,12 +321,15 @@ def handler(service):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "serve"], default="serve", nargs="?")
+    parser.add_argument("action", choices=["build", "migrate", "serve"], default="serve", nargs="?")
     parser.add_argument("--port", type=int, default=8781)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if args.action == "migrate":
+        save(STATE, migrate(LEGACY))
+        return
     if args.action == "build":
-        save(CACHE, build({}))
+        save(STATE, build({}))
         return
     service = Service()
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler(service)) as server:
