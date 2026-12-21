@@ -38,6 +38,7 @@ from .session_worker import TYPES, ensure_topic
 from .store import DSN, Store
 
 WORKER = os.environ.get("MARKET_WORKER_URL", "http://127.0.0.1:8780")
+RARITY = os.environ.get("MARKET_RARITY_URL", "http://127.0.0.1:8781")
 WEB = C.ROOT / "web"
 FEATURED = C.ROOT / "market" / "featured.json"           # 첫 화면의 분야, 미국 주식 한글 이름
 SEEN_MS = 24 * 3600 * 1000                 # 이 시간 안에 본 종목은 "이미 본 종목"
@@ -217,6 +218,18 @@ class Api:
             w = c.execute("SELECT 1 FROM user_watch WHERE user_id = %s AND symbol = %s", (user, sym)).fetchone()
         return r | {"name": self.names.get(sym, ""), "watched": w is not None}
 
+    def rarity(self, sym, at):
+        query = urllib.parse.urlencode({"symbol": sym, "at": at})
+        try:
+            with urllib.request.urlopen(f"{RARITY}/rarity?{query}", timeout=5) as response:
+                result = json.load(response)
+        except (OSError, ValueError) as e:
+            raise Bad("과거 사례 서비스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.", 502) from e
+        result["name"] = self.names.get(sym, "")
+        if "cases" in result:
+            result["cases"] = self.named(result["cases"])
+        return result
+
     def similar(self, sym: str, k: int, at: str) -> dict:
         r = self.worker("/similar", symbol=sym, k=k, at=at)
         return r | {"results": self.named(r.get("results", [])), "same_underlying": self.named(r.get("same_underlying", []))}
@@ -370,6 +383,7 @@ def make_handler(api: Api, token: str | None, origins: set[str]):
                       "/api/symbols": lambda: api.symbols(q.get("q", "")),
                       "/api/symbol": lambda: api.symbol(q.get("symbol", ""), user(), at()),
                       "/api/similar": lambda: api.similar(q.get("symbol", ""), k(), at()),
+                      "/api/rarity": lambda: api.rarity(q.get("symbol", ""), at()),
                       "/api/recommend": lambda: api.recommend(user(), k(), q.get("seen") == "1", q.get("after", ""), at(), basis()),
                       "/api/log": lambda: api.log(user())}
             fn = routes.get(u.path)

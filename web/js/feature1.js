@@ -1,13 +1,15 @@
 "use strict";
 // 기능 1: 종목을 골라(첫 화면) 유사하게 움직이는 종목을 본다(종목 화면)
 // ---------- 첫 화면: 눌러서 고르기 + 검색 ----------
-function search(me) {
-  app.innerHTML = `<p class="eye">기능 1</p><h1>어떤 종목이 궁금하세요?</h1><label><span class="mut">종목을 누르거나 이름으로 찾아보세요</span>
-    <input id="q" type="search" autocomplete="off" placeholder="엔비디아, 비트코인, NVDA" value="${esc(store.get("q", ""))}"></label><div id="out" style="margin-top:14px"></div>`;
+function search(me, rare = false) {
+  const target = (s, origin) => rare ? `href="#/rare/${encodeURIComponent(s)}"` : link(s, origin);
+  const queryKey = rare ? "rareQ" : "q";
+  app.innerHTML = `<p class="eye">기능 ${rare ? 2 : 1}</p><h1>${rare ? "이 움직임, 얼마나 드물까요?" : "어떤 종목이 궁금하세요?"}</h1><label><span class="mut">종목을 누르거나 이름으로 찾아보세요</span>
+    <input id="q" type="search" autocomplete="off" placeholder="엔비디아, 비트코인, NVDA" value="${esc(store.get(queryKey, ""))}"></label><div id="out" style="margin-top:14px"></div>`;
   const q = $("#q"), out = $("#out");
   let t = null, n = 0, home = null, group = store.get("group", "");
-  const pills = xs => `<div class="chips">${xs.map(x => `<a ${link(x.symbol, "home")}>${esc(x.name || x.symbol)}</a>`).join("")}</div>`;
-  const list = xs => `<ul>${xs.map(x => `<li><a ${link(x.symbol, "home")}>${title(x)}${pct(x.ret60)}</a></li>`).join("")}</ul>`;
+  const pills = xs => `<div class="chips">${xs.map(x => `<a ${target(x.symbol, "home")}>${esc(x.name || x.symbol)}</a>`).join("")}</div>`;
+  const list = xs => `<ul>${xs.map(x => `<li><a ${target(x.symbol, "home")}>${title(x)}${pct(x.ret60)}</a></li>`).join("")}</ul>`;
   const draw = () => {
     if (!home) { out.innerHTML = `<p class="mut">불러오는 중…</p>`; return; }
     const g = home.groups.find(x => x.name === group) || home.groups[0], us = home.movers.us, co = home.movers.crypto;
@@ -24,13 +26,13 @@ function search(me) {
   out.onclick = e => { const b = e.target.closest("[data-g]"); if (b) { group = b.dataset.g; store.set("group", group); draw(); $(`[data-g="${CSS.escape(group)}"]`, out).focus({ preventScroll: true }); } };
   const run = async () => {
     const v = q.value.trim(), mine = ++n;
-    store.set("q", v);
+    store.set(queryKey, v);
     if (!v) return draw();
     try {
       const r = await get("/api/symbols", { q: v });
       if (mine !== n) return;
       out.innerHTML = r.results.length
-        ? `<ul>${r.results.map(x => `<li><a ${link(x.symbol, "search")}>${title(x)}<span class="mut">${x.in_universe ? (x.asset_class === "crypto" ? "코인" : "미국 주식") : "비교 대상 아님"}</span></a></li>`).join("")}</ul>`
+        ? `<ul>${r.results.map(x => `<li><a ${target(x.symbol, "search")}>${title(x)}<span class="mut">${x.in_universe ? (x.asset_class === "crypto" ? "코인" : "미국 주식") : "비교 대상 아님"}</span></a></li>`).join("")}</ul>`
         : `<p>맞는 종목이 없습니다.</p><p class="mut">코인과 미국 주식만 찾을 수 있습니다. 한국 주식은 없습니다. 덜 알려진 미국 주식은 영어 이름이나 종목 코드로 찾아 주세요.</p>`;
     } catch (e) { if (mine === n) out.innerHTML = err(e); }
   };
@@ -58,7 +60,7 @@ async function detail(sym, me) {
     if (first) {
       first = false;
       app.innerHTML = `<div class="cols"><section class="card"><p class="eye">기능 1 · 기준 종목</p><div class="head"><div><h1>${esc(s.name || sym)}</h1><span class="mut">${esc(sym)}</span></div><button id="w"></button></div>
-        <p class="price num" id="pr"></p><p class="mut num" id="asof" style="margin-top:0"></p><div id="ch"></div><div id="note" aria-live="polite"></div></section>
+        <p class="price num" id="pr"></p><p class="mut num" id="asof" style="margin-top:0"></p><div id="ch"></div><div id="note" aria-live="polite"></div><p><a id="rare-link">얼마나 드문가 보기 →</a></p></section>
         <section><h2 id="h"></h2><div id="seg"></div><div id="sim"><p class="mut">찾는 중…</p></div></section></div>`;
       star(s.watched);
       $("#w").onclick = () => toggle(sym, me);
@@ -66,6 +68,7 @@ async function detail(sym, me) {
       send("view", sym, surface, { at: s.at }).catch(e => { if (me === seq) $("#note").innerHTML = err(new Error("조회 기록을 남기지 못했습니다. " + e.message)); });
     }
     $("#pr").innerHTML = `${price(s.price, s.asset_class)} ${pct(s.ret60)}`;
+    $("#rare-link").href = "#/rare/" + encodeURIComponent(sym) + "?at=" + s.at;
     const last = s.at === "close";
     $("#asof").textContent = !s.as_of ? "최근 시세가 없습니다." : last ? `마지막 미국 장 ${day(s.as_of)} 시세, 그 전 60분 등락` : `${hm(s.as_of)} 시세 기준, 최근 60분 등락`;
     $("#h").textContent = last ? "마지막 미국 장에서 유사하게 움직인 종목" : "지금 유사하게 움직이는 종목";
