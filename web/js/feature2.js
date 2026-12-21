@@ -32,9 +32,10 @@ function rareResult(r) {
       <div class="head mut"><span>60분 전</span><span>${esc(r.symbol)} · ${hm(r.as_of)}</span></div></div>
     <details><summary>어떻게 계산했나요?</summary>
     <p>가격과 거래량 등 30개 값으로 최근 60분과 가까운 과거 구간을 찾습니다. 열 번째 이웃까지의 거리가 과거 표본보다 클수록 드문 움직임입니다.</p>
-    <p>과거 표본의 열 번째 이웃 거리 중 95번째 백분위 이내를 유사 사례로 셉니다. 같은 종목에서 60분 이내에 겹치는 사례는 한 번만 셉니다.</p></details>
+    <p>과거 표본의 열 번째 이웃 거리 중 95번째 백분위 이내를 유사 사례로 셉니다. 같은 종목에서 60분 이내에 겹치는 사례는 한 번만 셉니다.</p>
+    <p>희귀도는 표본을 바탕으로 추정합니다. ${r.exact === false ? "사례가 200건을 넘어 근사 검색으로 찾은 구간을 표시합니다." : "유사 사례 수는 거리 기준으로 확인합니다."}</p></details>
     </div>
-    <h2>가장 가까운 과거 구간 ${r.cases.length}개</h2>
+    <h2>가까운 과거 구간 ${r.cases.length}개</h2>
     <p class="mut">${r.count < r.cases.length ? "유사 기준에 못 미친 구간도 거리순으로 표시합니다. " : ""}차트는 시작 가격부터 60분간의 변화를 종목별 평소 변동폭으로 나눈 값입니다. 등락률은 실제 가격 기준입니다.</p>
     <div class="rare-grid">${cases}</div>
     <details class="rare-after"><summary>이후 60분의 등락률 보기</summary>
