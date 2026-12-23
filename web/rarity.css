@@ -1,23 +1,32 @@
-#rarity .head { align-items:center; }
-#rarity .head .num { white-space:nowrap; font-weight:600; }
-#rarity .nm { font-size:14px; color:var(--mut); }
-.rare-summary, .rare-grid article { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
-.rare-summary { margin:16px 0 24px; display:grid; align-items:center; gap:4px 24px; }
-.rare-trend { width:100%; max-width:400px; justify-self:center; }
-.rare-summary details { grid-column:1/-1; }
-@media (min-width:860px) { .rare-summary { grid-template-columns:1fr 1fr; padding:22px 28px; } }
-.rare-summary strong { font-size:clamp(28px,5vw,38px); letter-spacing:-.04em; font-variant-numeric:tabular-nums; }
-.rare-summary summary { margin:0; min-height:32px; line-height:32px; font-size:14px; color:var(--acc); }
-.rare-summary details p, .rare-after { font-size:14px; }
-.rare-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); }
-.rare-grid a { text-decoration:none; color:inherit; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
-.rare-grid a:hover { text-decoration:underline; }
+#rarity > .head { align-items:center; margin-top:8px; }
+#rarity .head .num { white-space:nowrap; font-weight:700; }
+#rarity .nm { font-size:15.5px; color:var(--mut); }
+.rare-summary, .rare-grid article { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; box-shadow:var(--shadow); }
+.rare-summary { margin:18px 0 28px; display:grid; align-items:center; gap:8px 32px; position:relative; overflow:hidden;
+  background:radial-gradient(120% 140% at 0% 0%, var(--acc-soft), transparent 55%), var(--card); }
+.rare-trend { width:100%; max-width:440px; justify-self:center; padding:12px 14px 8px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
+.rare-trend .head { font-size:13.5px; }
+.rare-summary details { grid-column:1/-1; border-top:1px solid var(--line); padding-top:4px; }
+@media (min-width:860px) { .rare-summary { grid-template-columns:1fr 1fr; padding:28px 32px; } }
+.rare-summary strong { display:block; margin:6px 0 2px; font-size:clamp(38px,6vw,54px); line-height:1.1; letter-spacing:-.04em; font-variant-numeric:tabular-nums;
+  background:linear-gradient(135deg, var(--acc), var(--acc2)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.rare-summary > div > p:not(.eye):not(.mut) { font-size:17.5px; }
+.rare-summary summary { margin:0; min-height:36px; line-height:36px; font-size:15.5px; color:var(--acc); }
+.rare-summary details p, .rare-after { font-size:15.5px; }
+.rare-summary details p { color:var(--mut); line-height:1.7; }
+.rare-grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); }
+.rare-grid article { transition:transform .15s, box-shadow .15s, border-color .15s; }
+.rare-grid article:hover { transform:translateY(-2px); box-shadow:var(--shadow-hi); border-color:color-mix(in srgb, var(--acc) 40%, var(--line)); }
+.rare-grid .head { align-items:center; }
+.rare-grid a { text-decoration:none; color:inherit; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0; }
+.rare-grid a:hover { color:var(--acc); }
+.rare-grid article > .mut { margin:4px 0 0; font-size:14.5px; }
 #rarity svg { height:auto; margin:12px 0; touch-action:auto; }
 #rarity polyline { stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
 #rarity .current { stroke:var(--acc); }
-.rare-grid .past { stroke:var(--mut); stroke-dasharray:5 4; }
-.rare-key { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--mut); font-size:12px; }
+.rare-grid .past { stroke:var(--mut); stroke-dasharray:5 4; opacity:.8; }
+.rare-key { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--mut); font-size:13.5px; }
 .rare-key span::before { content:""; display:inline-block; width:16px; vertical-align:middle; margin-right:5px; border-top:3px solid var(--acc); }
 .rare-key span + span::before { border-top:2px dashed var(--mut); }
-.rare-key b { margin-left:auto; color:var(--ink); }
-@media (max-width:400px) { nav a { font-size:13px; white-space:nowrap; padding-inline:1px; } }
+.rare-key b { margin-left:auto; padding:2px 8px; border-radius:6px; background:var(--acc-soft); color:var(--acc); font-size:13px; }
+.rare-after ul { margin-top:8px; }

@@ -65,7 +65,9 @@ function chart(el, pts, ac) {
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const X = v => P + (v - x0) / (x1 - x0 || 1) * (W - 2 * P), Y = v => y1 === y0 ? H / 2 : P + (y1 - v) / (y1 - y0) * (H - P - B - 6);
   el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="최근 60분 가격, 최저 ${price(y0, ac)}, 최고 ${price(y1, ac)}">
+    <defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--acc)" stop-opacity=".22"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>
     <line x1="0" x2="${W}" y1="${H - B + 6}" y2="${H - B + 6}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>
+    <polygon fill="url(#chart-fill)" points="${X(x0).toFixed(1)},${H - B + 6} ${pts.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")} ${X(x1).toFixed(1)},${H - B + 6}"/>
     <polyline fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"
       points="${pts.map(p => X(p[0]).toFixed(1) + "," + Y(p[1]).toFixed(1)).join(" ")}"/>
     <line class="cur" y1="0" y2="${H - B + 6}" stroke="var(--mut)" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>
